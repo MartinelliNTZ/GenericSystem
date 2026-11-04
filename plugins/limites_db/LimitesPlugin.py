@@ -126,6 +126,7 @@ class LimitesPlugin(BasePlugin):
 
     _SELECTOR_KEY = "Vetor"
     _FILTER = "Vetores (*.shp *.gpkg *.kml *.kmz *.geojson *.json)"
+    _VECTOR_EXTENSIONS = (".shp", ".gpkg", ".kml", ".kmz", ".geojson", ".json")
 
     _COMBO_SPECS = {
         MODE_LIMITES: (
@@ -172,6 +173,7 @@ class LimitesPlugin(BasePlugin):
         self._auto_os = ""
         self._os_locked = False
         self._setting_auto_os = False
+        self._invalid_path = ""
 
         super().__init__(
             tool_key=ToolKey.LIMITES_DB.value,
@@ -234,6 +236,12 @@ class LimitesPlugin(BasePlugin):
         O **mapeamento de campos NÃO é persistido** — ele é sempre recalculado a
         partir dos campos do vetor carregado.
 
+        Os valores são LIDOS ANTES de qualquer aplicação: aplicar o modo persiste
+        as preferências e gravaria o ``vector_path`` (ainda vazio, pois o widget
+        acabou de ser criado) por cima do valor salvo — o vetor nunca voltava. A
+        restauração inteira roda com ``_restoring`` ativo, então nenhum callback
+        persiste estado parcial.
+
         A OS restaurada vale como estado inicial: ao TROCAR o vetor, o
         auto-preenchimento do caminho passa a mandar (só um valor digitado pelo
         usuário no campo é preservado).
@@ -244,41 +252,61 @@ class LimitesPlugin(BasePlugin):
         saved_mode = str(self.preferences.get("mode", MODE_LIMITES) or MODE_LIMITES)
         if saved_mode not in MODE_SETTINGS:
             saved_mode = MODE_LIMITES
-        self._modo.set_selected(saved_mode)
-
         manual = self.preferences.get("manual", {}) or {}
-        if manual:
-            self._manual.set_values(
-                {key: str(value) for key, value in manual.items()},
-                block_signals=True,
-            )
-
-        self._os_locked = False
-
-        path = self.preferences.get("vector_path", "") or ""
-        if not path:
-            return
+        path = str(self.preferences.get("vector_path", "") or "")
 
         self._restoring = True
         try:
-            self._selector[self._SELECTOR_KEY].set_path(path)
+            self._modo.set_selected(saved_mode)
+            if manual:
+                self._manual.set_values(
+                    {key: str(value) for key, value in manual.items()},
+                    block_signals=True,
+                )
+            self._os_locked = False
+            if self._is_vector_path(path):
+                self._selector[self._SELECTOR_KEY].set_path(path)
         finally:
             self._restoring = False
+
+        if path and not self._is_vector_path(path):
+            self.logger.warning(
+                "Vetor salvo ignorado (o caminho não é um vetor suportado)",
+                code="LIM_PREFS_PATH_SKIP",
+                path=path,
+            )
+            return
 
         guess = LimitesService.guess_os_from_path(path)
         if guess and self._manual.get("os").strip() == guess:
             self._auto_os = guess
 
     def save_prefs(self) -> None:
-        """Persiste modo, vetor e valores manuais (mapeamento de campos fica fora)."""
+        """Persiste modo, vetor e valores manuais (mapeamento de campos fica fora).
+
+        O ``vector_path`` só é gravado quando o campo tem um VETOR de verdade: um
+        caminho inválido (pasta/outra extensão) mantém o último vetor salvo, e um
+        campo VAZIO (limpeza explícita) grava vazio.
+        """
         self.preferences["mode"] = self._mode
-        self.preferences["vector_path"] = self._selector[self._SELECTOR_KEY].path()
+
+        path = self._selector[self._SELECTOR_KEY].path().strip()
+        if self._is_vector_path(path):
+            self.preferences["vector_path"] = path
+        elif not path:
+            self.preferences["vector_path"] = ""
+
         self.preferences["manual"] = self._manual.values
 
     def _persist_prefs(self) -> None:
         """Atualiza o cache e grava as preferências no disco (escrita com debounce)."""
         self.save_prefs()
         self.force_save_prefs()
+
+    @classmethod
+    def _is_vector_path(cls, path: str) -> bool:
+        """Indica se ``path`` tem extensão de VETOR suportada (não checa existência)."""
+        return os.path.splitext(str(path or ""))[1].lower() in cls._VECTOR_EXTENSIONS
 
     # ── UI ──────────────────────────────────────────────────────────
 
@@ -400,6 +428,9 @@ class LimitesPlugin(BasePlugin):
             code="LIM_MODE",
             mode=key,
         )
+        if self._restoring:
+            return
+
         self._persist_prefs()
 
     def _apply_mode_visibility(self) -> None:
@@ -422,22 +453,54 @@ class LimitesPlugin(BasePlugin):
         self._start_inspect(path)
 
     def _on_input_changed(self, label: str, paths: list) -> None:
-        """Reage à troca do vetor de entrada e persiste a escolha."""
+        """Reage à troca do vetor de entrada e persiste a escolha.
+
+        Só caminhos de VETOR são aceitos: pasta ou outra extensão (digitada,
+        colada ou solta no campo) é DESCARTADA — não é inspecionada nem salva, de
+        modo que a preferência continua com o último vetor válido.
+        """
         if self._restoring:
             return
 
         path = paths[0] if paths else ""
         if not path:
+            self._invalid_path = ""
             self._reset_meta()
+            self.page.set_badge(self.page.PRONTA)
             self._persist_prefs()
             return
 
+        if not self._is_vector_path(path):
+            self._reject_path(path)
+            return
+
+        self._invalid_path = ""
         self._autofill_os(path)
         self._start_inspect(path)
         self._persist_prefs()
 
+    def _reject_path(self, path: str) -> None:
+        """Descarta um caminho que não é vetor (avisa UMA vez por valor)."""
+        self._reset_meta()
+        if self._invalid_path == path:
+            return
+
+        self._invalid_path = path
+        self.page.set_badge(self.page.ERROR)
+        SignalManager.instance().console_message.emit(
+            f"⚠ Caminho ignorado (não é um vetor suportado): {path}"
+        )
+        self.logger.warning(
+            "Caminho do vetor inválido — não inspecionado nem salvo",
+            code="LIM_PATH_INVALID",
+            path=path,
+        )
+
     def _on_manual_changed(self, key: str, value: str) -> None:
         """Marca a OS digitada pelo usuário e mantém os valores manuais salvos."""
+        if self._restoring:
+            return
+
         if key == "os" and not self._setting_auto_os:
             self._os_locked = bool(value.strip())
         self.save_prefs()

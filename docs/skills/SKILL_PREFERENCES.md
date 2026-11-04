@@ -86,4 +86,27 @@ a partir do arquivo selecionado, resultados calculados) **não** devem ser salvo
 na próxima abertura eles podem não fazer sentido para o novo arquivo e acabam
 substituindo a preferência do usuário. Recalcule-os sempre a partir do estado atual.
 
+## 🚫 Nunca persistir DURANTE a restauração
+
+Restaurar preferências **não** pode gravar. No momento da restauração os widgets
+ainda estão vazios e qualquer `save_prefs()` disparado no meio dela sobrescreve a
+preferência com o valor VAZIO — o valor salvo nunca volta a ser carregado.
+
+- Leia TODOS os valores para variáveis locais **antes** de aplicar qualquer um
+  (`self.preferences.get(...)`): `self.preferences` é o MESMO dicionário que o
+  `save_prefs()` do plugin reescreve.
+- Envolva a aplicação (modo, widgets, paths) em `self._restoring = True/False` e
+  faça os handlers de mudança (`_on_mode_changed`, `_on_input_changed`,
+  `_on_manual_changed`) retornarem cedo enquanto `_restoring` estiver ativo.
+- Caso real (`LimitesPlugin`): `_modo.set_selected(...)` emite `changed` → o
+  handler persistia `vector_path` (vazio) e o `load_prefs` lia `""` logo depois —
+  o vetor nunca era restaurado.
+
+## 🔎 Validar antes de salvar
+
+Só grave o que o campo realmente representa: um caminho INVÁLIDO (pasta ou
+extensão que a ferramenta não lê) deve ser **descartado** (aviso no Console e no
+log, sem inspecionar o arquivo) e a preferência mantém o último valor VÁLIDO; um
+campo **vazio** é limpeza explícita e grava vazio.
+
 ---
