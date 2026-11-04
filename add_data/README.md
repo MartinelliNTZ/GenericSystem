@@ -82,3 +82,30 @@ python add_data/migrate_os_keys.py --rename 377=393
 > `--rename ANTIGA=NOVA` força a chave de uma OS que foi **renumerada** (a pasta
 > nova é localizada no disco pela chave NOVA — ex.: `377` → `OS_393_ELDORADO`);
 > o documento antigo é removido e o novo passa a apontar para a pasta atual.
+
+## `fix_os_asset_refs.py`
+
+Normaliza, **na fonte oficial (Firestore) e nos backups JSON**, o campo `file`
+das bases gravadas na OS (`limites`, `zonas_manejo` e `areas_controle`) para usar
+a **CHAVE OFICIAL da OS** no nome do arquivo.
+
+O nome do vetor era derivado da numeração vinda do **vetor de origem** (sem a
+letra e, às vezes, sem o zero à esquerda), o que deixou referências fora do padrão:
+
+```
+OS 039  →  .../39_limites.shp     →  .../039_limites.shp
+OS 181A →  .../181_limites.shp    →  .../181A_limites.shp
+OS 181C →  .../181_limites.shp    →  .../181C_limites.shp
+```
+
+```powershell
+# Só mostra o plano (não grava nada)
+python add_data/fix_os_asset_refs.py --dry-run
+
+# Corrige (Firestore + backups JSON) — faz backup do .BancoDados antes
+python add_data/fix_os_asset_refs.py
+```
+
+> Os **ARQUIVOS em disco NÃO são renomeados**: o `OsTrackerService.asset_file_path`
+> localiza o vetor pelo **sufixo do modo** na pasta da OS quando o nome registrado
+> não existe em disco (`_find_asset_file`).

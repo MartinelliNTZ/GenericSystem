@@ -200,7 +200,7 @@ class HomePlugin(BasePlugin):
         self.logger.info("Seed da base de OS concluído", code="HOME_SEED_DONE")
         MessageBox.show_info(
             "Base de OS semeada com sucesso.",
-            title="Seed Sub OS",
+            title="Seed OS",
             detail=output or "O script não retornou saída.",
             parent=self,
         )
@@ -213,7 +213,7 @@ class HomePlugin(BasePlugin):
         )
         MessageBox.show_error(
             "Falha ao executar o seed da base de OS.",
-            title="Seed Sub OS",
+            title="Seed OS",
             detail=error_msg,
             parent=self,
         )

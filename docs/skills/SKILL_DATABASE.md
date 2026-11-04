@@ -104,7 +104,11 @@ caminho e pastas/anos criados:
     dentro do projeto (`08_LIMITES/TALHOES`). Quando o arquivo está **fora** da
     pasta-mãe (ex.: projeto em outro drive), o caminho **ABSOLUTO** é gravado
     (`LimitesService._stored_file_path`) para o registro continuar abrindo no
-    Explorer.
+    Explorer. O nome do arquivo pode ter sido gravado com a **numeração antiga**
+    (`39_limites.shp`/`181_limites.shp`) — nesse caso o
+    `OsTrackerService.asset_file_path` localiza o vetor pelo **sufixo do modo** na
+    pasta da OS (`_find_asset_file`) e o `add_data/fix_os_asset_refs.py` normaliza
+    a referência para a chave oficial da OS.
   - `source` é apenas o **NOME do arquivo** do vetor importado e `source_path` é o
     **caminho completo** do vetor (como foi selecionado na Base de Limites) —
     gravado para rastrear de onde o shape veio.

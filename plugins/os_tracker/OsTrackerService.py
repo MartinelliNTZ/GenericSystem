@@ -56,6 +56,14 @@ class OsTrackerService(BaseUtil):
         ("limites", "limites"),
         ("zonas_manejo", "zonas"),
     )
+    # Sufixo do arquivo de cada base em disco — usado para localizar o vetor
+    # quando o nome registrado no banco usa a numeração antiga (ex.:
+    # ``181_limites.shp`` numa OS ``181A``) sem renomear o arquivo em disco.
+    ASSET_SUFFIXES = {
+        "limites": "_limites",
+        "zonas_manejo": "_zonas_manejo",
+        "areas_controle": "_areas_controle",
+    }
     _CHANGE_SUMMARY_LABELS = (
         ("pasta(s) criada(s)", "added_folders"),
         ("pasta(s) removida(s)", "removed_folders"),
@@ -199,7 +207,9 @@ class OsTrackerService(BaseUtil):
 
         O banco guarda o caminho RELATIVO à pasta-mãe; registros antigos podem ter
         caminho absoluto ou apenas o nome do arquivo. A resolução tenta, na ordem:
-        caminho absoluto → relativo à pasta-mãe → relativo à pasta da OS.
+        caminho absoluto → relativo à pasta-mãe → relativo à pasta da OS → busca
+        pelo SUFIXO do modo na pasta da OS (o nome registrado pode usar a
+        numeração antiga — ex.: ``39_limites.shp``/``181_limites.shp``).
         """
         rel = cls.asset_info(record, key)["file"]
         if not rel:
@@ -218,8 +228,38 @@ class OsTrackerService(BaseUtil):
             if resolved.exists():
                 return str(resolved)
 
+        found = cls._find_asset_file(folder, key)
+        if found is not None:
+            return str(found)
+
         base = mother_path or folder
         return str(ProjectStructureUtil.resolve_path(base, rel)) if base else rel
+
+    @classmethod
+    def _find_asset_file(cls, folder: Optional[Path], key: str) -> Optional[Path]:
+        """Vetor da base na pasta da OS, achado pelo SUFIXO do modo.
+
+        Cobre registros cujo ``file`` no banco usa a numeração antiga
+        (``39_limites.shp``/``181_limites.shp``) sem renomear o arquivo em disco.
+        """
+        suffix = cls.ASSET_SUFFIXES.get(key)
+        if not suffix or folder is None or not folder.is_dir():
+            return None
+        try:
+            for path in sorted(folder.rglob("*.shp")):
+                if path.stem.endswith(suffix):
+                    return path
+        except OSError as e:
+            BaseUtil._get_logger(
+                ToolKey.OS_TRACKER.value, "OsTrackerService"
+            ).warning(
+                "Falha ao procurar o vetor da base na pasta da OS",
+                code="OST_ASSET_SCAN_ERR",
+                error=str(e),
+                key=key,
+                folder=str(folder),
+            )
+        return None
 
     # ── Atalhos (pasta/arquivo da OS) ───────────────────────────────
 

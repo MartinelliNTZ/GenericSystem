@@ -1,3 +1,11 @@
+[1.25.0][2026.11.04][09:40] - OS: fim dos resquícios de SubOS e dos numerais antigos (rótulo, vetor tolerante e correção do banco)
+  - plugins/home/HomePlugin.py: o MessageBox do seed passa a usar o título "Seed OS" (era "Seed Sub OS" — resquício do sistema de SubOS, eliminado em 1.16.0)
+  - plugins/os_tracker/OsTrackerService.py: NOVOS ASSET_SUFFIXES e _find_asset_file — asset_file_path passa a localizar o vetor da base pelo SUFIXO do modo na pasta da OS quando o nome registrado no banco não existe em disco (registros cujo file usa a numeração antiga: 39_limites.shp / 181_limites.shp)
+  - add_data/fix_os_asset_refs.py: NOVO script de DEV que normaliza o campo file das bases (limites/zonas_manejo/areas_controle) para a CHAVE OFICIAL da OS no Firestore + backups JSON (com backup do .BancoDados); corrigidas as referências das OS 039 (39_limites.shp → 039_limites.shp), 181A e 181C (181_limites.shp → 181A_limites.shp / 181C_limites.shp) — os ARQUIVOS em disco NÃO foram renomeados
+  - add_data/README.md e docs/skills/SKILL_DATABASE.md: o script e a resolução tolerante do vetor documentados
+
+
+
 [1.24.1][2026.10.30][16:51] - Base de Limites: correção — o caminho do vetor NÃO voltava das preferências
   - Causa raiz (confirmada no log da sessão de 16:37): `LimitesPlugin.load_prefs` restaurava o MODO primeiro e `GridRadio.set_selected` emite `changed` → `_on_mode_changed` → `_persist_prefs` → `save_prefs()`, que gravava `self.preferences["vector_path"]` com o valor do WIDGET — ainda VAZIO, porque o vetor só era restaurado nas linhas seguintes. O `load_prefs` então lia `""` e retornava antes de restaurar (e o vazio ia para o disco: `PREFS_SAVE` com `vector_path` no log de 16:37:11, seguido de `LIM_READY` e de nenhuma inspeção do vetor salvo); no boot seguinte o campo abria vazio de novo
   - plugins/limites_db/LimitesPlugin.py: `load_prefs` passa a LER tudo antes de aplicar (modo, valores manuais e `vector_path` em variáveis locais) e a aplicação inteira roda com `_restoring` ativo; `_on_mode_changed`/`_on_manual_changed` deixam de persistir enquanto `_restoring` estiver ativo (mesma guarda que o `_on_input_changed` já usava) — o vetor salvo volta para o widget e as preferências não são mais sobrescritas na abertura
