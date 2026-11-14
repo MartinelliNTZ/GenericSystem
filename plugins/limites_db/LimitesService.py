@@ -2,7 +2,7 @@
 """
 LimitesService — Regras de negócio da Base de Limites e das Zonas de Manejo
 ==========================================================================
-Importa vetores (SHP, GPKG, KML, KMZ, GeoJSON) em TRÊS modos:
+Importa vetores (SHP, GPKG, KML, KMZ, GeoJSON) em QUATRO modos:
 
 **Limites** (``MODE_LIMITES``):
     <BASE_DADOS>/VERRA_DATA/Consolidado/limites.shp              → completão (todas as OS)
@@ -13,6 +13,11 @@ Importa vetores (SHP, GPKG, KML, KMZ, GeoJSON) em TRÊS modos:
     <BASE_DADOS>/VERRA_DATA/Consolidado/zonas_manejo.shp         → completão de zonas
     <BASE_DADOS>/VERRA_DATA/<OS>/ZM/<OS>_zonas_manejo.shp        → um arquivo por OS
     <pasta da OS>/13_ZONAS_DE_MANEJO/<OS>_zonas_manejo.shp
+
+**Zonas de Manejo Refinadas** (``MODE_ZONAS_REFINADAS``):
+    <BASE_DADOS>/VERRA_DATA/Consolidado/zonas_manejo_refinadas.shp → completão de zonas refinadas
+    <BASE_DADOS>/VERRA_DATA/<OS>/ZM/<OS>_zonas_manejo_refinadas.shp → um arquivo por OS
+    <pasta da OS>/13_ZONAS_DE_MANEJO/<OS>_zonas_manejo_refinadas.shp
 
 **Áreas de Controle** (``MODE_AREAS``):
     <BASE_DADOS>/VERRA_DATA/Consolidado/areas_controle.shp       → completão de áreas
@@ -56,6 +61,12 @@ Regras de negócio (zonas de manejo):
 - AREA_HA continua sendo CALCULADA em hectares.
 - O registro vai para a chave ``zonas_manejo`` da OS.
 
+Regras de negócio (zonas de manejo refinadas):
+- Seguem as mesmas regras das Zonas de Manejo: ZONA é obrigatória; FAZENDA e OS
+  também; TALHÃO e CAMPO são opcionais; não há regra de duplicidade.
+- Os arquivos são independentes das Zonas de Manejo e o registro vai para a chave
+  ``zonas_manejo_refinadas`` da OS.
+
 Regras de negócio (áreas de controle):
 - Os campos de IDENTIFICAÇÃO são os únicos obrigatórios: FAZENDA e OS (campo
   mapeado ou valor manual).
@@ -85,7 +96,7 @@ Enriquecimento público (``utils.AltimetriaApi`` + ``utils.LocalidadeApi`` +
   resolvidas por ``utils.PublicDataStructureUtil``); só a ALTITUDE usa rede.
 - O enriquecimento é BEST-EFFORT: falha de rede/malha não bloqueia a importação,
   apenas gera aviso e deixa os campos vazios.
-- A recarga (``ATUALIZAR BASE``) roda nos TRÊS modos (``reload_all`` →
+- A recarga (``ATUALIZAR BASE``) roda nos QUATRO modos (``reload_all`` →
   ``reload_base``): parte dos completões e REESCREVE todos os shapes de todas as
   OS (completão, arquivo de cada OS na base e cópias nos projetos) e os
   centroides, refazendo o enriquecimento sem reimportar o vetor de origem — e as
@@ -165,6 +176,7 @@ SHP_SIDECARS = (".shp", ".shx", ".dbf")
 
 MODE_LIMITES = "limites"
 MODE_ZONAS = "zonas"
+MODE_ZONAS_REFINADAS = "zonas_refinadas"
 MODE_AREAS = "areas"
 
 # Estrutura Verra:
@@ -209,6 +221,8 @@ ZONAS_FIELDS = [
     FIELD_AREA_INF,
 ] + list(PUBLIC_FIELDS)
 
+ZONAS_REFINADAS_FIELDS = list(ZONAS_FIELDS)
+
 # Áreas de controle: sem nome próprio — só os campos de IDENTIFICAÇÃO (OS e
 # FAZENDA obrigatórios, TALHÃO opcional) + área calculada/informada.
 AREAS_FIELDS = [
@@ -246,6 +260,20 @@ MODE_SETTINGS: Dict[str, Dict[str, Any]] = {
         "centroides_suffix": "_centroides_zonas",
         "db_key": "zonas_manejo",
         "fields": ZONAS_FIELDS,
+        "semantic": ("zona", "campo", "fazenda", "os", "talhao", "cliente", "area"),
+        "unique": False,
+    },
+    MODE_ZONAS_REFINADAS: {
+        "label": "Zonas de Manejo Refinadas",
+        "consolidated": "zonas_manejo_refinadas.shp",
+        "os_suffix": "_zonas_manejo_refinadas",
+        "base_folder": VeraDataStructureUtil.ZONAS_FOLDER,
+        "project_folder": ZONAS_FOLDER,
+        "project_subfolder": "",
+        "centroides": "centroides_zonas_refinadas.shp",
+        "centroides_suffix": "_centroides_zonas_refinadas",
+        "db_key": "zonas_manejo_refinadas",
+        "fields": ZONAS_REFINADAS_FIELDS,
         "semantic": ("zona", "campo", "fazenda", "os", "talhao", "cliente", "area"),
         "unique": False,
     },
@@ -696,7 +724,7 @@ class LimitesService(BaseUtil):
 
     @classmethod
     def settings(cls, mode: str) -> Dict[str, Any]:
-        """Configuração do modo (``limites``, ``zonas`` ou ``areas``)."""
+        """Configuração de um dos quatro tipos de arquivo."""
         return MODE_SETTINGS.get(mode, MODE_SETTINGS[MODE_LIMITES])
 
     # ── Recarga da base (ATUALIZAR BASE) ───────────────────────────────────
@@ -823,7 +851,8 @@ class LimitesService(BaseUtil):
         progress_cb: Optional[Callable[[int, str, float, int], None]] = None,
     ) -> Dict[str, Any]:
         """
-        Recarrega TODOS os shapes da base — os TRÊS modos (limites, zonas e áreas).
+        Recarrega TODOS os shapes da base — os QUATRO modos (limites, zonas,
+        zonas refinadas e áreas).
 
         Cada modo tem o seu próprio completão; a recarga roda nos modos que
         EXISTEM na base (modo sem completão é ignorado e reportado em
@@ -844,7 +873,12 @@ class LimitesService(BaseUtil):
         started_at = time.monotonic()
         modes = [
             mode
-            for mode in (MODE_LIMITES, MODE_ZONAS, MODE_AREAS)
+            for mode in (
+                MODE_LIMITES,
+                MODE_ZONAS,
+                MODE_ZONAS_REFINADAS,
+                MODE_AREAS,
+            )
             if os.path.exists(cls._consolidated_path(replace(config, mode=mode)))
         ]
 
@@ -1158,7 +1192,7 @@ class LimitesService(BaseUtil):
     ) -> Dict[str, Optional[float]]:
         """Área final por OS (shape de LIMITES) + as OS que só têm zonas/áreas."""
         areas: Dict[str, Optional[float]] = cls._os_areas(config, MODE_LIMITES, logger)
-        for mode in (MODE_ZONAS, MODE_AREAS):
+        for mode in (MODE_ZONAS, MODE_ZONAS_REFINADAS, MODE_AREAS):
             for key in cls._os_keys(config, mode, logger):
                 areas.setdefault(key, None)
         return areas
@@ -1348,7 +1382,7 @@ class LimitesService(BaseUtil):
         settings = cls.settings(config.mode)
         semantic = settings["semantic"]
         is_limites = config.mode == MODE_LIMITES
-        is_zonas = config.mode == MODE_ZONAS
+        is_zonas = config.mode in (MODE_ZONAS, MODE_ZONAS_REFINADAS)
 
         columns = {key: cls._resolve_series(gdf, config, key) for key in semantic}
         empty = [""] * len(gdf)
@@ -1494,7 +1528,11 @@ class LimitesService(BaseUtil):
             str(row.get(FIELD_OS, "") or ""),
             str(row.get(FIELD_FAZENDA, "") or ""),
         ]
-        extra = FIELD_ZONA if config.mode == MODE_ZONAS else FIELD_TALHAO
+        extra = (
+            FIELD_ZONA
+            if config.mode in (MODE_ZONAS, MODE_ZONAS_REFINADAS)
+            else FIELD_TALHAO
+        )
         parts.append(str(row.get(extra, "") or ""))
         return "-".join(part for part in parts if part)
 
@@ -2113,7 +2151,7 @@ class LimitesExistingWorker(QRunnable):
 
 
 class LimitesReloadWorker(QRunnable):
-    """Relê a base e recarrega TODOS os shapes (limites + zonas, todas as OS)."""
+    """Relê a base e recarrega TODOS os shapes dos quatro modos."""
 
     def __init__(self, generation: int, config: LimitesImportConfig) -> None:
         super().__init__()

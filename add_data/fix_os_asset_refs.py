@@ -3,7 +3,8 @@
 fix_os_asset_refs.py — Script de DEV: normaliza o nome dos vetores das bases na OS
 =================================================================================
 Corrige, na FONTE OFICIAL (Firestore) e nos backups JSON, o campo ``file`` das
-bases gravadas na OS (``limites``, ``zonas_manejo`` e ``areas_controle``) para
+bases gravadas na OS (``limites``, ``zonas_manejo``, ``zonas_manejo_refinadas`` e
+``areas_controle``) para
 usar a CHAVE OFICIAL da OS no nome do arquivo.
 
 O nome do vetor era derivado da numeração vinda do VETOR DE ORIGEM (sem a letra e,
@@ -56,6 +57,7 @@ _TOOL_KEY = ToolKey.PROJECT_DATABASE.value
 ASSET_SUFFIXES: Dict[str, str] = {
     "limites": "_limites",
     "zonas_manejo": "_zonas_manejo",
+    "zonas_manejo_refinadas": "_zonas_manejo_refinadas",
     "areas_controle": "_areas_controle",
 }
 

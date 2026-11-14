@@ -62,6 +62,7 @@ class OsTrackerService(BaseUtil):
     ASSET_SUFFIXES = {
         "limites": "_limites",
         "zonas_manejo": "_zonas_manejo",
+        "zonas_manejo_refinadas": "_zonas_manejo_refinadas",
         "areas_controle": "_areas_controle",
     }
     _CHANGE_SUMMARY_LABELS = (

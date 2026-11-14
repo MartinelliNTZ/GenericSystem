@@ -126,6 +126,12 @@ Submódulo do Acompanhamento de OS, com classes **desacopladas** (o plugin conhe
 
 
 ### plugins/limites_db/
+
+O `LimitesPlugin` tambem possui o modo **Zonas de Manejo Refinadas**. Ele usa as
+mesmas regras e campos das zonas de manejo, mas grava arquivos independentes
+(`zonas_manejo_refinadas.shp`, sufixo por OS `_zonas_manejo_refinadas`) e a chave
+`zonas_manejo_refinadas` no registro da OS.
+
 | Classe | Descrição |
 |---|---|
 | `LimitesPlugin` | Ferramenta CENTRAL com **três modos**: **Limites**, **Zonas de Manejo** e **Áreas de Controle** (GridRadio). Seleciona um vetor (SHP/GPKG/KML/KMZ/GeoJSON), mapeia os campos do modo ativo (talhão *no modo limites* / **zona** e **campo de manejo** *no modo zonas*, fazenda, OS, cliente, área informada; talhão e campo são opcionais nas zonas; nas **áreas de controle** só os campos de IDENTIFICAÇÃO (OS e fazenda) são obrigatórios, com talhão opcional); preenche a **OS manual** pelo padrão do caminho de origem (`OS_<chave>` na pasta ou `P<chave>` no arquivo) quando identificado — valor digitado pelo usuário é preservado; VALIDAR (não grava), IMPORTAR (calcula a área, grava e enriquece) e **ATUALIZAR** (procura os shapes que já existem nas pastas, pergunta se devem ser substituídos e troca as feições das OS do vetor) e **ATUALIZAR BASE** (relê os completões de LIMITES, ZONAS e ÁREAS e recarrega TODOS os shapes de TODAS as OS em todas as pastas — base + projetos — e os centroides, refazendo o enriquecimento público sem reimportar o vetor de origem); preferências são carregadas ao INICIAR (modo, vetor e valores manuais) — ao TROCAR o vetor o auto-preenchimento da OS pelo caminho manda sobre o valor das prefs (só o valor digitado é preservado) e o **mapeamento de campos nunca é persistido** (é recalculado a partir do vetor); o HUD recebe o **ETA** em todo `hud_update` ("Decorrido | ETA (horário) | Restante") e as estatísticas de execução passam pelo `self.statistics` (`ProcessStatisticsUtil`: `start(0, FEATURES, total)` no primeiro progresso, `end()` no fim e `stats_message` no console) |

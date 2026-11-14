@@ -2,11 +2,13 @@
 """
 LimitesPlugin — Base de Limites, Zonas de Manejo e Áreas de Controle
 ====================================================================
-Ferramenta CENTRAL com TRÊS modos de importação:
+Ferramenta CENTRAL com QUATRO modos de importação:
 
 - **Limites** (``08_LIMITES/TALHOES``): talhão obrigatório, duplicidade bloqueada;
 - **Zonas de Manejo** (``13_ZONAS_DE_MANEJO``): zona obrigatória, talhão opcional
   e SEM regra de duplicidade;
+- **Zonas de Manejo Refinadas** (``13_ZONAS_DE_MANEJO``): mesmas regras das zonas,
+  mas em arquivo independente;
 - **Áreas de Controle** (``08_LIMITES/AREAS_DE_CONTROLE``): só os campos de
   IDENTIFICAÇÃO são obrigatórios (OS e fazenda), talhão opcional e SEM regra de
   duplicidade.
@@ -17,11 +19,14 @@ Todos gravam:
     <BASE_DADOS>/VERRA_DATA/<OS>/Limites/<OS>_limites.shp        → arquivo da OS
     <BASE_DADOS>/VERRA_DATA/Consolidado/zonas_manejo.shp         → completão de zonas
     <BASE_DADOS>/VERRA_DATA/<OS>/ZM/<OS>_zonas_manejo.shp        → arquivo da OS
+    <BASE_DADOS>/VERRA_DATA/Consolidado/zonas_manejo_refinadas.shp → completão de zonas refinadas
+    <BASE_DADOS>/VERRA_DATA/<OS>/ZM/<OS>_zonas_manejo_refinadas.shp → arquivo da OS
     <BASE_DADOS>/VERRA_DATA/Consolidado/areas_controle.shp       → completão de áreas
     <BASE_DADOS>/VERRA_DATA/<OS>/Areas/<OS>_areas_controle.shp   → arquivo da OS
     <pasta da OS>/08_LIMITES/TALHOES/<OS>_limites.shp
     <pasta da OS>/08_LIMITES/AREAS_DE_CONTROLE/<OS>_areas_controle.shp
     <pasta da OS>/13_ZONAS_DE_MANEJO/<OS>_zonas_manejo.shp
+    <pasta da OS>/13_ZONAS_DE_MANEJO/<OS>_zonas_manejo_refinadas.shp
 
 ``VERRA_DATA`` é a pasta de BACKUP GERAL da base: os completões ficam agrupados na
 subpasta ``Consolidado`` e cada OS tem as suas subpastas — ``Limites`` para os
@@ -62,7 +67,8 @@ polígono e dele saem o nome do município, a SIGLA da UF, a REGIÃO
 Cerrado, Mata Atlântica, Pampa, Pantanal). Sem rede e sem a malha os campos
 ficam vazios (best-effort) e os caminhos usados aparecem no painel Resumo.
 
-O botão **ATUALIZAR BASE** relê os completões da base (LIMITES e ZONAS) e
+O botão **ATUALIZAR BASE** relê os completões da base (LIMITES, ZONAS,
+ZONAS REFINADAS e ÁREAS) e
 recarrega TODOS os shapes de TODAS as OS em todas as pastas (completão, arquivo
 de cada OS na base e cópias nos projetos) e os centroides, refazendo o
 enriquecimento — sem precisar reimportar o vetor de origem.
@@ -97,6 +103,7 @@ from plugins.limites_db.LimitesService import (
     MODE_LIMITES,
     MODE_SETTINGS,
     MODE_ZONAS,
+    MODE_ZONAS_REFINADAS,
     LimitesExistingWorker,
     LimitesImportConfig,
     LimitesImportWorker,
@@ -146,6 +153,19 @@ class LimitesPlugin(BasePlugin):
             ("fazenda", "Fazenda", "Se não mapeado, informe a fazenda no valor manual."),
             ("os", "OS", "Se não mapeado, informe a OS no valor manual (ex.: 169A)."),
             ("talhao", "Talhão", "Opcional nas zonas de manejo."),
+            ("cliente", "Cliente", "Campo do cliente (opcional)."),
+            ("area", "Área informada", "Campo da área informada em hectares (opcional)."),
+        ),
+        MODE_ZONAS_REFINADAS: (
+            ("zona", "Zona *", "Campo obrigatório da zona de manejo refinada (Zone/Zona)."),
+            (
+                "campo",
+                "Campo de manejo",
+                "Campo OPCIONAL do campo de manejo — quando indicado consta em todos os shapes.",
+            ),
+            ("fazenda", "Fazenda", "Se não mapeado, informe a fazenda no valor manual."),
+            ("os", "OS", "Se não mapeado, informe a OS no valor manual (ex.: 169A)."),
+            ("talhao", "Talhão", "Opcional nas zonas de manejo refinadas."),
             ("cliente", "Cliente", "Campo do cliente (opcional)."),
             ("area", "Área informada", "Campo da área informada em hectares (opcional)."),
         ),
@@ -206,7 +226,7 @@ class LimitesPlugin(BasePlugin):
                     "callback": self._on_recarregar,
                     "type": "secondary",
                     "description": (
-                        "Relê os completões da base (LIMITES, ZONAS e ÁREAS) e recarrega TODOS os "
+                        "Relê os completões da base (LIMITES, ZONAS, ZONAS REFINADAS e ÁREAS) e recarrega TODOS os "
                         "shapes de TODAS as OS em todas as pastas (base + projetos), "
                         "refazendo os centroides e o enriquecimento público "
                         "(altimetria e município/UF/região/país/bioma)"
@@ -337,6 +357,10 @@ class LimitesPlugin(BasePlugin):
                 "label": "Zonas de Manejo",
                 "description": "Importa as zonas de manejo (sem regra de duplicidade)",
             },
+            MODE_ZONAS_REFINADAS: {
+                "label": "Zonas de Manejo Refinadas",
+                "description": "Importa as zonas refinadas em arquivo independente (sem regra de duplicidade)",
+            },
             MODE_AREAS: {
                 "label": "Áreas de Controle",
                 "description": "Importa as áreas de controle (talhão opcional, sem duplicidade)",
@@ -417,7 +441,7 @@ class LimitesPlugin(BasePlugin):
     # ── Modo (limites / zonas / áreas) ──────────────────────────────
 
     def _on_mode_changed(self, key: str) -> None:
-        """Troca o modo de importação (limites, zonas de manejo ou áreas de controle)."""
+        """Troca o modo de importação entre os quatro tipos de arquivo."""
         if key not in MODE_SETTINGS:
             return
 
@@ -434,11 +458,13 @@ class LimitesPlugin(BasePlugin):
         self._persist_prefs()
 
     def _apply_mode_visibility(self) -> None:
-        """Mostra apenas o mapeamento do modo ativo (e o campo de manejo nas zonas)."""
+        """Mostra o mapeamento ativo e o campo de manejo nos modos de zona."""
         for mode, section in self._sections.items():
             section.setVisible(mode == self._mode)
 
-        self._manual.set_visible("campo", self._mode == MODE_ZONAS)
+        self._manual.set_visible(
+            "campo", self._mode in (MODE_ZONAS, MODE_ZONAS_REFINADAS)
+        )
 
     # ── Inspeção do vetor ───────────────────────────────────────────
 
@@ -588,7 +614,7 @@ class LimitesPlugin(BasePlugin):
         )
 
     def _apply_fields(self) -> None:
-        """Repopula os combos (dos três modos) e pré-seleciona os campos sugeridos.
+        """Repopula os combos dos quatro modos e pré-seleciona os campos sugeridos.
 
         A sugestão é SEMPRE recalculada a partir do vetor atual — o mapeamento não
         vem das preferências.
@@ -657,7 +683,7 @@ class LimitesPlugin(BasePlugin):
             raise ValueError(
                 "O campo do TALHÃO é obrigatório. Selecione-o em 'Mapeamento de Campos'."
             )
-        if self._mode == MODE_ZONAS and not field_map.get("zona"):
+        if self._mode in (MODE_ZONAS, MODE_ZONAS_REFINADAS) and not field_map.get("zona"):
             raise ValueError(
                 "O campo da ZONA é obrigatório. Selecione-o em 'Mapeamento de Campos'."
             )
@@ -726,7 +752,7 @@ class LimitesPlugin(BasePlugin):
         self._pool.start(worker)
 
     def _on_recarregar(self) -> None:
-        """Relê a base e recarrega TODOS os shapes (limites + zonas, todas as OS)."""
+        """Relê a base e recarrega TODOS os shapes dos quatro modos."""
         if self._running:
             return
 
@@ -739,7 +765,7 @@ class LimitesPlugin(BasePlugin):
         self._persist_prefs()
         self._begin_execution("Recarregando a base...")
         SignalManager.instance().console_message.emit(
-            "Recarregando TODOS os shapes da base (limites + zonas, todas as OS)..."
+            "Recarregando TODOS os shapes da base (limites + zonas + refinadas + áreas, todas as OS)..."
         )
 
         self._generation += 1

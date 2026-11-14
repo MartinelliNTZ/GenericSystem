@@ -1,3 +1,9 @@
+[1.26.0][2026.11.13][23:22] - Base de Limites: novo tipo Zonas de Manejo Refinadas
+  - plugins/limites_db/LimitesService.py: novo `MODE_ZONAS_REFINADAS`, com as mesmas regras, campos e enriquecimento de Zonas de Manejo, mas completão, arquivos por OS, centroides e chave de banco independentes (`zonas_manejo_refinadas`); IMPORTAR, ATUALIZAR e ATUALIZAR BASE cobrem o novo modo.
+  - plugins/limites_db/LimitesPlugin.py: novo modo no GridRadio e mapeamento de campos próprio para zona refinada; o campo de manejo continua opcional.
+  - plugins/os_tracker/: o Acompanhamento de OS passa a localizar, exibir e abrir os arquivos registrados de zonas de manejo refinadas.
+  - docs/skills/SKILL_DATABASE.md, docs/skills/SKILL_UTILS.md e docs/skills/CatalogoClasses.md: caminhos, chave do banco e regras do novo tipo documentados.
+
 [1.25.0][2026.11.04][09:40] - OS: fim dos resquícios de SubOS e dos numerais antigos (rótulo, vetor tolerante e correção do banco)
   - plugins/home/HomePlugin.py: o MessageBox do seed passa a usar o título "Seed OS" (era "Seed Sub OS" — resquício do sistema de SubOS, eliminado em 1.16.0)
   - plugins/os_tracker/OsTrackerService.py: NOVOS ASSET_SUFFIXES e _find_asset_file — asset_file_path passa a localizar o vetor da base pelo SUFIXO do modo na pasta da OS quando o nome registrado no banco não existe em disco (registros cujo file usa a numeração antiga: 39_limites.shp / 181_limites.shp)

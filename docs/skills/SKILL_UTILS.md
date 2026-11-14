@@ -485,6 +485,10 @@ VeraDataStructureUtil.mode_folder(root, "220", VeraDataStructureUtil.ZONAS_FOLDE
 VeraDataStructureUtil.ensure_mode_folder(root, "220", VeraDataStructureUtil.LIMITES_FOLDER)
 ```
 
+O modo de zonas refinadas reutiliza a pasta privada `ZM`, mantendo arquivos
+independentes: `Consolidado/zonas_manejo_refinadas.shp` e
+`<OS>/ZM/<OS>_zonas_manejo_refinadas.shp`.
+
 Constantes: `LIMITES_FOLDER` (`Limites`), `ZONAS_FOLDER` (`ZM`),
 `AREAS_FOLDER` (`Areas`), `CENTROIDES_FOLDER` (`Centroides`),
 `CONSOLIDATED_FOLDER` (`Consolidado`).

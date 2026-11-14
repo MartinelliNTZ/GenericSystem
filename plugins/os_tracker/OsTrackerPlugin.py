@@ -19,10 +19,11 @@ A ferramenta tem ZERO contato com o JSON de dados — a persistência (Firebase 
 backup JSON) é da classe ``CloudProjectDatabase`` (Contrato 28).
 
 O painel **Dados Gerais** reúne OS, cliente, pastas/anos criados e as infos de cada
-base do banco (``limites`` e ``zonas_manejo``: feições e área em hectares).
+  base do banco (``limites``, ``zonas_manejo`` e ``zonas_manejo_refinadas``:
+  feições e área em hectares).
 
 O painel **Atalhos** abre, com um clique, a pasta da OS, a pasta do arquivo de
-cada base obtida (``LIMITES`` e ``ZONAS DE MANEJO`` — um botão por link registrado
+  cada base obtida (``LIMITES``, ``ZONAS DE MANEJO`` e ``ZONAS DE MANEJO REFINADAS`` — um botão por link registrado
 no banco, escondido quando a OS não tem o registro), o changelog Word da OS
 (``11_AGROROBOTICA/OS_<chave>_CHANGELOG.DOCX``) e os relatórios:
 
@@ -72,6 +73,7 @@ class OsTrackerPlugin(BasePlugin):
     _ASSETS = (
         ("limites", "Limites", "lim"),
         ("zonas_manejo", "Zonas de manejo", "zon"),
+        ("zonas_manejo_refinadas", "Zonas de manejo refinadas", "zonref"),
     )
 
     # Atalhos do painel "Atalhos": (chave, texto, descrição)
@@ -82,6 +84,11 @@ class OsTrackerPlugin(BasePlugin):
             "zonas_manejo",
             "ZONAS DE MANEJO",
             "Abre a pasta do arquivo de zonas de manejo da OS",
+        ),
+        (
+            "zonas_manejo_refinadas",
+            "ZONAS DE MANEJO REFINADAS",
+            "Abre a pasta do arquivo de zonas de manejo refinadas da OS",
         ),
         ("changelog", "CHANGELOG (WORD)", "Abre o changelog Word da OS"),
         (
