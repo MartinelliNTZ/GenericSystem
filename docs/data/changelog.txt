@@ -1,3 +1,16 @@
+[1.34.0][2026.12.09][14:15] - Areas CAR calculadas por uniao espacial
+  - docs/implementacoes/VerraCarDiscoveryTest.py: areas de camadas poligonais passam a usar a uniao espacial das feicoes, evitando duplicidade quando o ZIP contem registros iguais ou sobrepostos.
+  - VERRA_DATA continua recebendo somente shapes e PDFs padronizados; ZIPs permanecem na VERRA_Farmer, sem copia ou alteracao.
+
+[1.33.0][2026.12.09][13:14] - Reconciliacao de CARs por atributos e prioridade da fonte compactada
+  - docs/implementacoes/VerraCarDiscoveryTest.py: shapes dentro de ZIP/RAR passam a ter prioridade sobre shapes soltos; a rotina identifica o CAR primeiro pelo campo `recibo`/`cod_imovel` da tabela de atributos e depois pelo nome do caminho.
+  - docs/implementacoes/VerraCarDiscoveryTest.py: `TerraID` e `CAR_UISA_SHP` sao ignorados; `AREA_CONSOLIDADA`, `SERVIDAO_ADMINISTRATIVA`, `MARCADORES` e `CAR_COMPLETO` entram como categorias validas; `OUTRA` nao e importada.
+  - docs/implementacoes/VerraCarDiscoveryTest.py: PDFs sem CAR continuam ignorados, shapes sem CAR nao criam novas pastas ficticias, e shapes OUTRA legados foram removidos somente de `VERRA_DATA/*/CARs`.
+  - docs/implementacoes/VerraCarDiscoveryTest.py: conflitos passaram a ser comparados por arquivos, feicoes, geometrias, area e fingerprint; a fonte compactada e materializada na VERRA_DATA sem duplicatas.
+  - docs/implementacoes/VerraCarDiscoveryTest.py: o relatorio tambem lista pastas CAR reais preexistentes fora do inventario atual, sem removelas automaticamente.
+  - docs/implementacoes/VerraCarExceptionsReport.md: novo relatorio Markdown com grupos, OSs, excecoes e comparativo detalhado dos 15 conflitos.
+  - VERRA_DATA real: execucao autorizada pelo usuario; `VERRA_Farmer` permaneceu sem alteracao, `resumo_os.xlsx` foi atualizado com as categorias novas e a aba `CARs` ficou com 178 registros reais de CAR.
+
 [1.32.0][2026.12.09][11:45] - Shapes dos CARs sem subpastas de categoria
   - docs/implementacoes/VerraCarDiscoveryTest.py: shapes passam a ser gravados diretamente em `<OS>/CARs/<CAR>/Shapes`, mantendo o nome `<CAR>_<CATEGORIA>.<ext>`.
   - docs/implementacoes/VerraCarDiscoveryTest.py: migração segura move arquivos de antigas subpastas `Shapes/<CATEGORIA>` para `Shapes`, remove cópias idênticas e preserva conflitos.

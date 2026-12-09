@@ -18,12 +18,19 @@ import sys
 import tempfile
 import unicodedata
 import zipfile
+from datetime import datetime
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from openpyxl import load_workbook
 from openpyxl.styles import Font
+from shapely.ops import unary_union
+
+try:
+    from shapely.validation import make_valid
+except ImportError:  # compatibilidade com Shapely antigo
+    make_valid = None
 
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPOSITORY_ROOT) not in sys.path:
@@ -34,8 +41,12 @@ from utils.BaseUtil import BaseUtil
 from utils.Preferences import Preferences
 from utils.ProjectStructureUtil import ProjectStructureUtil
 from utils.VeraDataStructureUtil import VeraDataStructureUtil
-from utils.vector.VectorLayerMetrics import VectorLayerMetrics
 from utils.vector.VectorLayerSource import VectorLayerSource
+
+try:
+    import rarfile
+except ImportError:
+    rarfile = None
 
 
 class VerraCarDiscoveryConfig:
@@ -123,11 +134,14 @@ class LayerCandidate:
     primary_layer_member: str = ""
     duplicate_sources: int = 1
     conflicting_fingerprints: List[str] = field(default_factory=list)
+    conflict_details: List[Dict[str, Any]] = field(default_factory=list)
+    feature_fingerprint: str = ""
+    geometry_fingerprint: str = ""
 
     @property
     def source_rank(self) -> int:
-        """Prioriza shape solto sobre shape dentro de ZIP."""
-        return 0 if self.source_kind == "loose" else 1
+        """Prioriza a fonte original compactada sobre shape solto."""
+        return 0 if self.source_kind == "archive" else 1
 
     def to_dict(self) -> Dict[str, Any]:
         """Converte o candidato para um payload JSON simples."""
@@ -152,6 +166,9 @@ class LayerCandidate:
             "chave_unica": f"{self.os_key}|{self.farm_folder}|{self.car_number}|{self.category}",
             "fontes_consolidadas": self.duplicate_sources,
             "fingerprints_conflitantes": sorted(self.conflicting_fingerprints),
+            "detalhes_conflito": self.conflict_details,
+            "fingerprint_feicoes": self.feature_fingerprint,
+            "fingerprint_geometrias": self.geometry_fingerprint,
         }
 
 
@@ -187,11 +204,30 @@ class VerraCarDiscovery:
 
     CATEGORY_ALIASES = {
         "areadepreservacaopermanente": "APP",
+        "app": "APP",
         "areadeusorestrito": "USO_RESTRITO",
         "areadoimovel": "AREA_IMOVEL",
         "coberturadosolo": "COBERTURA_SOLO",
         "reservalegal": "RESERVA_LEGAL",
+        "areaconsolidada": "AREA_CONSOLIDADA",
+        "servidaoadministrativa": "SERVIDAO_ADMINISTRATIVA",
+        "marcadores": "MARCADORES",
+        "marcadoresareadepreservacaopermanente": "MARCADORES",
     }
+    VALID_CATEGORIES = frozenset(
+        {
+            "APP",
+            "USO_RESTRITO",
+            "AREA_IMOVEL",
+            "COBERTURA_SOLO",
+            "RESERVA_LEGAL",
+            "AREA_CONSOLIDADA",
+            "SERVIDAO_ADMINISTRATIVA",
+            "MARCADORES",
+            "CAR_COMPLETO",
+        }
+    )
+    IGNORED_PATH_PARTS = frozenset({"terraid"})
     CAR_PATTERN = re.compile(r"^[A-Z]{2}-\d{7}-[A-Z0-9.]+$", re.IGNORECASE)
 
     def __init__(self, logger: Optional[logging.Logger] = None) -> None:
@@ -200,6 +236,7 @@ class VerraCarDiscovery:
             self.__class__.__name__,
         )
         self._errors: List[str] = []
+        self._ignored_layers: List[Dict[str, str]] = []
         self._pdf_index: Dict[str, Dict[str, Any]] = {}
 
     def scan(
@@ -214,6 +251,7 @@ class VerraCarDiscovery:
             raise FileNotFoundError(f"Pasta-mae nao encontrada: {root}")
 
         self._errors = []
+        self._ignored_layers = []
         self._pdf_index = self._load_pdf_index(data_root)
         selected = tuple(os_keys) if os_keys else tuple(VerraCarDiscoveryConfig.OS_KEYS)
         if not selected:
@@ -229,6 +267,7 @@ class VerraCarDiscovery:
             "os_solicitadas": list(selected),
             "fazendas": farms,
             "erros": list(self._errors),
+            "camadas_ignoradas": list(self._ignored_layers),
         }
 
     def _all_os_keys(self, mother_root: Path) -> Tuple[str, ...]:
@@ -278,6 +317,7 @@ class VerraCarDiscovery:
         if not farms and pdfs:
             pdf_candidates = self._pdf_candidates(car_root, car_root)
             farms = [{
+                "os": os_key,
                 "pasta_fazenda": "NAO_CLASSIFICADA",
                 "camadas": [],
                 "pdfs": [candidate.to_dict() for candidate in pdf_candidates],
@@ -326,7 +366,7 @@ class VerraCarDiscovery:
                 )
                 if candidate:
                     candidates.append(candidate)
-            if path.is_file() and path.suffix.lower() == ".zip":
+            if path.is_file() and self._is_archive(path):
                 candidates.extend(
                     self._scan_archive(
                         path,
@@ -341,6 +381,7 @@ class VerraCarDiscovery:
         unique = self._merge_duplicates(candidates)
         pdf_candidates = self._pdf_candidates(car_root, farm_root, extra_pdfs)
         return {
+            "os": os_key,
             "pasta_fazenda": farm_root.name,
             "pdfs": [candidate.to_dict() for candidate in pdf_candidates],
             "camadas": [candidate.to_dict() for candidate in unique],
@@ -445,7 +486,7 @@ class VerraCarDiscovery:
         chain: Tuple[str, ...],
         origin_archive: Optional[Path] = None,
     ) -> List[LayerCandidate]:
-        """Extrai um ZIP somente para uma pasta temporaria e o inspeciona."""
+        """Extrai um ZIP/RAR somente para uma pasta temporaria e o inspeciona."""
         if len(chain) >= VerraCarDiscoveryConfig.MAX_ARCHIVE_DEPTH:
             self._record_error(f"Profundidade maxima de ZIP atingida: {archive_path}")
             return []
@@ -456,6 +497,10 @@ class VerraCarDiscovery:
             self._safe_extract(archive_path, target)
         except (OSError, ValueError, zipfile.BadZipFile) as e:
             self._record_error(f"Falha ao abrir ZIP {archive_path}: {e}")
+            shutil.rmtree(target, ignore_errors=True)
+            return []
+        except Exception as e:
+            self._record_error(f"Falha ao abrir arquivo compactado {archive_path}: {e}")
             shutil.rmtree(target, ignore_errors=True)
             return []
 
@@ -470,13 +515,13 @@ class VerraCarDiscovery:
                     project,
                     os_key,
                     farm_folder,
-                    "zip",
+                    "archive",
                     physical_archive,
                     Path(member),
                 )
                 if candidate:
                     candidates.append(candidate)
-            if path.is_file() and path.suffix.lower() == ".zip":
+            if path.is_file() and self._is_archive(path):
                 candidates.extend(
                     self._scan_archive(
                         path,
@@ -490,6 +535,11 @@ class VerraCarDiscovery:
                 )
         return candidates
 
+    @staticmethod
+    def _is_archive(path: Path) -> bool:
+        """Reconhece os formatos compactados usados nas pastas CAR."""
+        return path.suffix.lower() in {".zip", ".rar"}
+
     def _read_candidate(
         self,
         shape_path: Path,
@@ -502,17 +552,40 @@ class VerraCarDiscovery:
     ) -> Optional[LayerCandidate]:
         """Lê uma camada e calcula a área sem alterar o arquivo."""
         try:
+            if self._is_ignored_shape(shape_path, source_path):
+                self._ignored_layers.append(
+                    {
+                        "os": os_key,
+                        "pasta_fazenda": farm_folder,
+                        "origem": str(source_path),
+                        "membro": str(layer_member),
+                        "motivo": self._ignored_shape_reason(shape_path, source_path),
+                    }
+                )
+                return None
             gdf = VectorLayerSource.read_geodataframe(
                 str(shape_path),
                 tool_key=VerraCarDiscoveryConfig.TOOL_KEY,
             )
+            category = self._category(shape_path)
+            if category not in self.VALID_CATEGORIES:
+                self._ignored_layers.append(
+                    {
+                        "os": os_key,
+                        "pasta_fazenda": farm_folder,
+                        "origem": str(source_path),
+                        "membro": str(layer_member),
+                        "motivo": f"categoria_nao_utilizada:{category}",
+                    }
+                )
+                return None
             area_total = self._area_total(gdf)
             return LayerCandidate(
                 os_key=os_key,
                 project_name=project.name,
                 farm_folder=farm_folder,
-                car_number=self._car_number(shape_path, source_path),
-                category=self._category(shape_path),
+                car_number=self._car_number(shape_path, source_path, gdf),
+                category=category,
                 layer_name=shape_path.stem,
                 feature_count=len(gdf),
                 crs=str(gdf.crs or ""),
@@ -525,6 +598,8 @@ class VerraCarDiscovery:
                 layer_members=[str(layer_member)],
                 primary_source_path=str(source_path),
                 primary_layer_member=str(layer_member),
+                feature_fingerprint=self._feature_fingerprint(gdf),
+                geometry_fingerprint=self._geometry_fingerprint(gdf),
             )
         except (OSError, ValueError, KeyError) as e:
             self._record_error(f"Falha ao ler camada {shape_path}: {e}")
@@ -534,23 +609,61 @@ class VerraCarDiscovery:
             return None
 
     def _area_total(self, gdf: Any) -> Optional[float]:
-        """Calcula a área total em hectares para camadas poligonais."""
+        """Calcula a area espacial unica em hectares para camadas poligonais.
+
+        Feicoes iguais ou sobrepostas nao podem ser somadas duas vezes no
+        resumo. A fonte compactada permanece intacta; somente a metrica usa
+        a uniao espacial das geometrias.
+        """
         geometry_types = set(str(value) for value in gdf.geom_type.dropna().unique())
         if not geometry_types.issubset({"Polygon", "MultiPolygon"}):
             return None
-        measured = VectorLayerMetrics.calculate_area_hectares(
-            gdf,
-            field_name="AREA_HA",
-            precision=4,
-            tool_key=VerraCarDiscoveryConfig.TOOL_KEY,
+        if gdf.crs is None:
+            return None
+
+        geometry_frame = gdf[gdf.geometry.notna() & ~gdf.geometry.is_empty].copy()
+        geometries = list(geometry_frame.geometry)
+        if not geometries:
+            return None
+
+        valid_geometries = []
+        for geometry in geometries:
+            if geometry.is_valid:
+                valid_geometries.append(geometry)
+                continue
+            try:
+                repaired = make_valid(geometry) if make_valid else geometry.buffer(0)
+            except Exception:
+                repaired = geometry.buffer(0)
+            if repaired is not None and not repaired.is_empty:
+                valid_geometries.append(repaired)
+        if not valid_geometries:
+            return None
+
+        target_crs = (
+            gdf.estimate_utm_crs()
+            if getattr(gdf.crs, "is_geographic", False)
+            else gdf.crs
         )
-        return round(float(measured["AREA_HA"].sum()), 4)
+        if target_crs is None:
+            target_crs = "EPSG:6933"
+        projected = geometry_frame.copy()
+        projected["geometry"] = valid_geometries
+        projected = projected.to_crs(target_crs)
+        unique_geometry = unary_union(
+            [
+                geometry
+                for geometry in projected.geometry
+                if geometry is not None and not geometry.is_empty
+            ]
+        )
+        return round(float(unique_geometry.area) / 10000.0, 4)
 
     def _merge_duplicates(self, candidates: Iterable[LayerCandidate]) -> List[LayerCandidate]:
         """Mantem uma camada por chave logica e consolida fontes repetidas."""
         by_content: Dict[Tuple[str, str, str], LayerCandidate] = {}
         for candidate in candidates:
-            content_key = (candidate.car_number, candidate.category, candidate.fingerprint)
+            content_key = (self._car_identity(candidate.car_number), candidate.category, candidate.fingerprint)
             current = by_content.get(content_key)
             if current is None:
                 by_content[content_key] = candidate
@@ -566,7 +679,10 @@ class VerraCarDiscovery:
 
         by_logical_key: Dict[Tuple[str, str], List[LayerCandidate]] = {}
         for candidate in by_content.values():
-            logical_key = (candidate.car_number or candidate.layer_name, candidate.category)
+            logical_key = (
+                self._car_identity(candidate.car_number) or candidate.layer_name,
+                candidate.category,
+            )
             by_logical_key.setdefault(logical_key, []).append(candidate)
 
         selected: List[LayerCandidate] = []
@@ -575,6 +691,10 @@ class VerraCarDiscovery:
             winner.conflicting_fingerprints = [
                 item.fingerprint for item in group if item.fingerprint != winner.fingerprint
             ]
+            winner.conflict_details = [
+                self._candidate_comparison(item, winner)
+                for item in sorted(group, key=lambda value: (value.source_rank, value.layer_name, value.source_paths))
+            ] if len(group) > 1 else []
             selected.append(winner)
         return sorted(selected, key=lambda item: (item.category, item.layer_name, item.car_number))
 
@@ -583,24 +703,130 @@ class VerraCarDiscovery:
         """Normaliza o nome CAR da pasta/camada para a coluna padronizada."""
         for part in reversed(shape_path.parts):
             key = cls._normalize(part.rsplit(".", 1)[0])
+            if "marcadores" in key:
+                return "MARCADORES"
+            if "servidaoadministrativa" in key:
+                return "SERVIDAO_ADMINISTRATIVA"
+            if "areaconsolidada" in key:
+                return "AREA_CONSOLIDADA"
+            if "areadoimovel" in key or "areaimovel" in key:
+                return "AREA_IMOVEL"
+            if key.startswith("carcompleto"):
+                return "CAR_COMPLETO"
+            if key.startswith("car") and key not in {"car", "cars"}:
+                return "CAR_COMPLETO"
             if key in cls.CATEGORY_ALIASES:
                 return cls.CATEGORY_ALIASES[key]
         return "OUTRA"
 
     @classmethod
-    def _car_number(cls, shape_path: Path, source_path: Path) -> str:
-        """Extrai o numero do CAR quando ele aparece no caminho."""
+    def _car_number(cls, shape_path: Path, source_path: Path, gdf: Any) -> str:
+        """Extrai o CAR primeiro da tabela e depois dos caminhos."""
+        for field_name in getattr(gdf, "columns", []):
+            if not cls._is_car_field(field_name):
+                continue
+            for value in gdf[field_name].dropna().tolist():
+                car_number = cls._extract_car_number(str(value))
+                if car_number:
+                    return car_number
         parts = list(shape_path.parts) + list(source_path.parts)
         for part in parts:
             value = Path(part).stem.upper()
-            state_matches = re.findall(r"[A-Z]{2}-\d{7}-[A-Z0-9.]+", value)
-            for match in state_matches:
-                if cls.CAR_PATTERN.fullmatch(match):
-                    return match
-            regional_match = re.search(r"CAR[A-Z]{2}\d+", value)
-            if regional_match:
-                return regional_match.group(0)
+            car_number = cls._extract_car_number(value)
+            if car_number:
+                return car_number
         return ""
+
+    @classmethod
+    def _is_car_field(cls, field_name: Any) -> bool:
+        """Identifica campos de recibo/CAR sem depender de uma grafia unica."""
+        key = cls._normalize(str(field_name))
+        return key in {
+            "recibo",
+            "car",
+            "numerocar",
+            "codimovel",
+            "codigoimovel",
+            "codigocar",
+            "carcodigo",
+        } or "recibo" in key
+
+    @classmethod
+    def _extract_car_number(cls, value: str) -> str:
+        """Extrai o identificador CAR de texto com ou sem pontuacao."""
+        compact = re.sub(r"\s+", "", value.strip().upper())
+        state_match = re.search(r"[A-Z]{2}-\d{7}-[A-Z0-9.]+", compact)
+        if state_match and cls.CAR_PATTERN.fullmatch(state_match.group(0)):
+            return state_match.group(0)
+        regional_match = re.search(r"CAR[A-Z]{2}\d+", compact)
+        if regional_match:
+            return regional_match.group(0)
+        return ""
+
+    @classmethod
+    def _car_identity(cls, value: str) -> str:
+        """Cria uma chave de comparacao que ignora pontos e separadores."""
+        return re.sub(r"[^A-Z0-9]", "", str(value or "").upper())
+
+    @classmethod
+    def _is_ignored_shape(cls, shape_path: Path, source_path: Path) -> bool:
+        """Ignora TerraID e o shape geral CAR_UISA_SHP."""
+        parts = [cls._normalize(part) for part in (*shape_path.parts, *source_path.parts)]
+        if any(part in cls.IGNORED_PATH_PARTS for part in parts):
+            return True
+        return cls._normalize(shape_path.stem) == "caruisashp"
+
+    @classmethod
+    def _ignored_shape_reason(cls, shape_path: Path, source_path: Path) -> str:
+        """Explica por que uma camada nao representa um CAR individual."""
+        if any(cls._normalize(part) in cls.IGNORED_PATH_PARTS for part in (*shape_path.parts, *source_path.parts)):
+            return "pasta_terraid"
+        if cls._normalize(shape_path.stem) == "caruisashp":
+            return "camada_geral_car_uisa"
+        return "camada_ignorada"
+
+    @staticmethod
+    def _feature_fingerprint(gdf: Any) -> str:
+        """Assina feicoes e atributos independentemente da ordem das linhas."""
+        values: List[str] = []
+        columns = [column for column in gdf.columns if column != "geometry"]
+        for _, row in gdf.iterrows():
+            geometry = row.get("geometry")
+            geometry_value = geometry.wkb_hex if geometry is not None and not geometry.is_empty else ""
+            attributes = [str(row.get(column, "")) for column in columns]
+            values.append(json.dumps([geometry_value, attributes], ensure_ascii=False, default=str))
+        return hashlib.sha256("\n".join(sorted(values)).encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _geometry_fingerprint(gdf: Any) -> str:
+        """Assina somente as geometrias, independentemente da ordem."""
+        values = []
+        for geometry in gdf.geometry:
+            values.append(geometry.wkb_hex if geometry is not None and not geometry.is_empty else "")
+        return hashlib.sha256("\n".join(sorted(values)).encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _candidate_comparison(candidate: LayerCandidate, winner: LayerCandidate) -> Dict[str, Any]:
+        """Retorna os dados necessários para explicar um conflito."""
+        return {
+            "fonte": candidate.source_kind,
+            "origens": sorted(candidate.source_paths),
+            "membros": sorted(candidate.layer_members),
+            "camada": candidate.layer_name,
+            "numero_car": candidate.car_number,
+            "categoria": candidate.category,
+            "feicoes": candidate.feature_count,
+            "area_total_ha": candidate.area_total_ha,
+            "crs": candidate.crs,
+            "tipos_geometria": candidate.geometry_types,
+            "campos": candidate.fields,
+            "fingerprint": candidate.fingerprint,
+            "fingerprint_feicoes": candidate.feature_fingerprint,
+            "fingerprint_geometrias": candidate.geometry_fingerprint,
+            "igual_ao_vencedor": candidate.fingerprint == winner.fingerprint,
+            "feicoes_iguais_ao_vencedor": candidate.feature_fingerprint == winner.feature_fingerprint,
+            "geometrias_iguais_ao_vencedor": candidate.geometry_fingerprint == winner.geometry_fingerprint,
+        }
 
     @staticmethod
     def _normalize(value: str) -> str:
@@ -632,13 +858,23 @@ class VerraCarDiscovery:
 
     @staticmethod
     def _safe_extract(archive_path: Path, target: Path) -> None:
-        """Extrai ZIP impedindo caminhos que escapem da pasta temporaria."""
+        """Extrai ZIP/RAR impedindo caminhos que escapem da pasta temporaria."""
         target_resolved = target.resolve()
-        with zipfile.ZipFile(archive_path) as archive:
+        if archive_path.suffix.lower() == ".zip":
+            with zipfile.ZipFile(archive_path) as archive:
+                for member in archive.infolist():
+                    destination = (target / member.filename).resolve()
+                    if not destination.is_relative_to(target_resolved):
+                        raise ValueError(f"Entrada de ZIP fora do destino: {member.filename}")
+                archive.extractall(target)
+            return
+        if rarfile is None:
+            raise OSError("Suporte a RAR indisponivel: instale o pacote rarfile e o utilitario UnRAR.")
+        with rarfile.RarFile(archive_path) as archive:
             for member in archive.infolist():
                 destination = (target / member.filename).resolve()
                 if not destination.is_relative_to(target_resolved):
-                    raise ValueError(f"Entrada de ZIP fora do destino: {member.filename}")
+                    raise ValueError(f"Entrada de RAR fora do destino: {member.filename}")
             archive.extractall(target)
 
     def _record_error(self, message: str) -> None:
@@ -669,8 +905,10 @@ class VerraCarImporter:
         self._guard_target(target, allow_real_root)
         summary = self._empty_summary(target)
         self._flatten_existing_shapes(target, summary)
+        self._remove_legacy_other_shapes(target, summary)
         for project in report.get("fazendas", []):
             self._import_project(project, target, summary)
+        self._remove_resolved_legacy_shapes(report, target, summary)
         return summary
 
     @staticmethod
@@ -684,9 +922,14 @@ class VerraCarImporter:
             "arquivos_renomeados": 0,
             "arquivos_achatados": 0,
             "arquivos_duplicados_removidos": 0,
+            "arquivos_substituidos_por_arquivo_original": 0,
             "shapes_importados": 0,
             "pdfs_importados": 0,
             "pdfs_renomeados": 0,
+            "shapes_sem_car_ignorados": 0,
+            "pdfs_sem_car_ignorados": 0,
+            "pastas_legadas_reconciliadas": 0,
+            "shapes_outros_removidos": 0,
             "conflitos": [],
             "erros": [],
         }
@@ -759,6 +1002,67 @@ class VerraCarImporter:
                     error=str(e),
                 )
 
+    def _remove_resolved_legacy_shapes(
+        self,
+        report: Dict[str, Any],
+        target: Path,
+        summary: Dict[str, Any],
+    ) -> None:
+        """Remove shapes legados quando o CAR real ja foi resolvido e importado."""
+        fingerprints_by_os: Dict[str, set[str]] = {}
+        for project in report.get("fazendas", []):
+            os_key = str(project.get("os", "")).strip()
+            fingerprints = fingerprints_by_os.setdefault(os_key, set())
+            for farm in project.get("fazendas", []):
+                for layer in farm.get("camadas", []):
+                    if not VerraCarImporter._is_real_car(str(layer.get("numero_car", ""))):
+                        continue
+                    fingerprint = str(layer.get("fingerprint", "")).strip()
+                    if fingerprint:
+                        fingerprints.add(fingerprint)
+                    fingerprints.update(str(value).strip() for value in layer.get("fingerprints_conflitantes", []))
+
+        for os_key, fingerprints in fingerprints_by_os.items():
+            cars_root = VeraDataStructureUtil.cars_folder(target, os_key)
+            if not cars_root.is_dir():
+                continue
+            for car_folder in sorted(cars_root.glob("SEM_CAR_IDENTIFICADO*")):
+                shapes_root = car_folder / "Shapes"
+                if not shapes_root.is_dir():
+                    continue
+                for shape in sorted(shapes_root.glob("*.shp")):
+                    try:
+                        if VerraCarDiscovery._fingerprint(shape) not in fingerprints:
+                            continue
+                        self._remove_shape_set(shape, summary)
+                    except (OSError, ValueError) as e:
+                        message = f"Falha ao limpar shape legado {shape}: {e}"
+                        self.logger.error(message, code="CAR_IMPORT_LEGACY_CLEAN_ERR", error=str(e))
+                        summary["erros"].append(message)
+                self._remove_empty_shape_directories(shapes_root)
+
+    def _remove_legacy_other_shapes(self, target: Path, summary: Dict[str, Any]) -> None:
+        """Remove conjuntos antigos classificados como OUTRA na base privada."""
+        for shape in sorted(target.glob("*/CARs/*/Shapes/*_OUTRA.shp")):
+            try:
+                self._remove_shape_set(shape, summary)
+                summary["shapes_outros_removidos"] += 1
+            except OSError as e:
+                message = f"Falha ao remover shape OUTRA legado {shape}: {e}"
+                self.logger.error(message, code="CAR_IMPORT_OTHER_CLEAN_ERR", error=str(e))
+                summary["erros"].append(message)
+        for shapes_root in self._shape_roots(target):
+            self._remove_empty_shape_directories(shapes_root)
+
+    def _remove_shape_set(self, shape: Path, summary: Dict[str, Any]) -> None:
+        """Remove somente os sidecars do shape legado ja reconciliado."""
+        for suffix in self.SIDECAR_SUFFIXES:
+            sidecar = shape.with_suffix(suffix)
+            if not sidecar.is_file():
+                continue
+            sidecar.unlink()
+            summary["arquivos_duplicados_removidos"] += 1
+
     def _guard_target(self, target: Path, allow_real_root: bool) -> None:
         """Impede escrita acidental na VERRA_DATA configurada."""
         configured = VeraDataStructureUtil.root().expanduser().resolve()
@@ -779,16 +1083,26 @@ class VerraCarImporter:
             layers = farm.get("camadas", [])
             shape_cars = {str(layer.get("numero_car", "")) for layer in layers if layer.get("numero_car")}
             for layer in layers:
-                if layer.get("fingerprints_conflitantes"):
+                if not self._is_real_car(str(layer.get("numero_car", ""))):
+                    summary["shapes_sem_car_ignorados"] += 1
                     summary["conflitos"].append({
-                        "tipo": "shape_conflitante",
+                        "tipo": "shape_sem_car_ignorado",
                         "chave": layer.get("chave_unica", ""),
                     })
                     continue
+                if layer.get("fingerprints_conflitantes"):
+                    summary["conflitos"].append({
+                        "tipo": "shape_conflitante_fonte_original_priorizada",
+                        "chave": layer.get("chave_unica", ""),
+                        "detalhes": layer.get("detalhes_conflito", []),
+                    })
                 self._copy_shape(os_key, layer, target_root, summary)
             pdf_ordinals: Dict[Tuple[str, str], int] = {}
             pdfs = sorted(farm.get("pdfs", []), key=lambda item: str(item.get("arquivo", "")).lower())
             for pdf in pdfs:
+                if not self._is_real_car(str(pdf.get("numero_car_documento", ""))):
+                    summary["pdfs_sem_car_ignorados"] += 1
+                    continue
                 target_car = self._pdf_target_car(pdf, shape_cars)
                 document_type = CarFileNaming.pdf_type(str(pdf.get("arquivo", "")))
                 ordinal_key = (target_car, document_type)
@@ -803,11 +1117,18 @@ class VerraCarImporter:
                 )
 
     @staticmethod
+    def _is_real_car(value: str) -> bool:
+        """Impede a criação de pastas ficticias para documentos sem CAR."""
+        return bool(re.match(r"^[A-Z]{2}-\d{7}-[A-Z0-9.]+$", value.strip().upper()))
+
+    @staticmethod
     def _pdf_target_car(pdf: Dict[str, Any], shape_cars: set[str]) -> str:
         """Escolhe a pasta CAR do PDF sem misturar identificadores."""
         pdf_car = str(pdf.get("numero_car_documento", "")).strip().upper()
-        if pdf_car in shape_cars:
-            return pdf_car
+        pdf_identity = VerraCarDiscovery._car_identity(pdf_car)
+        for shape_car in shape_cars:
+            if VerraCarDiscovery._car_identity(shape_car) == pdf_identity:
+                return shape_car
         if len(shape_cars) == 1:
             return next(iter(shape_cars))
         return pdf_car or "SEM_CAR_IDENTIFICADO"
@@ -820,13 +1141,11 @@ class VerraCarImporter:
         summary: Dict[str, Any],
     ) -> None:
         """Copia um conjunto completo de sidecars de shapefile."""
-        car_number = self._layer_car_number(layer)
+        car_number = str(layer.get("numero_car", "")).strip().upper()
         category = self._safe_component(str(layer.get("categoria", "OUTRA")))
-        target_dir = (
-            VeraDataStructureUtil.cars_folder(target_root, os_key)
-            / self._safe_component(car_number)
-            / "Shapes"
-        )
+        car_folder = self._car_folder(target_root, os_key, car_number)
+        target_dir = car_folder / "Shapes"
+        target_car = car_folder.name
         try:
             with tempfile.TemporaryDirectory(prefix="verra_car_import_") as temp:
                 shape_path = self._materialize_shape(layer, Path(temp))
@@ -836,8 +1155,9 @@ class VerraCarImporter:
                 copied = self._copy_shape_set(
                     shape_path,
                     target_dir,
-                    CarFileNaming.shape_stem(car_number, category),
+                    CarFileNaming.shape_stem(target_car, category),
                     summary,
+                    prefer_archive=str(layer.get("fonte_preferencial", "")) == "archive",
                 )
                 if copied:
                     summary["shapes_importados"] += 1
@@ -883,7 +1203,9 @@ class VerraCarImporter:
                 and VerraCarDiscovery._fingerprint(shape) == fingerprint
             ):
                 return shape
-        for nested in sorted(target.rglob("*.zip")):
+        for nested in sorted(target.rglob("*")):
+            if not nested.is_file() or not VerraCarDiscovery._is_archive(nested):
+                continue
             match = self._find_shape_in_archive(
                 nested,
                 category,
@@ -901,6 +1223,7 @@ class VerraCarImporter:
         target_dir: Path,
         target_stem: str,
         summary: Dict[str, Any],
+        prefer_archive: bool = False,
     ) -> bool:
         """Copia os sidecars disponíveis sem substituir divergências."""
         found = False
@@ -909,7 +1232,12 @@ class VerraCarImporter:
             if not source.is_file():
                 continue
             found = True
-            self._copy_file(source, target_dir / f"{target_stem}{suffix}", summary)
+            self._copy_file(
+                source,
+                target_dir / f"{target_stem}{suffix}",
+                summary,
+                prefer_archive=prefer_archive,
+            )
         return found
 
     def _copy_pdf(
@@ -923,13 +1251,10 @@ class VerraCarImporter:
     ) -> None:
         """Copia ou renomeia um PDF para o nome padrao do CAR."""
         source = Path(str(pdf.get("fonte_primaria", "")))
-        target_dir = (
-            VeraDataStructureUtil.cars_folder(target_root, os_key)
-            / self._safe_component(car_number)
-            / "PDF"
-        )
+        target_dir = self._car_folder(target_root, os_key, car_number) / "PDF"
+        target_car = target_dir.parent.name
         target_name = CarFileNaming.pdf_file_name(
-            car_number,
+            target_car,
             str(pdf.get("arquivo", source.name)),
             ordinal,
         )
@@ -938,7 +1263,7 @@ class VerraCarImporter:
             if self._same_file(source, target):
                 summary["arquivos_ja_iguais"] += 1
                 return
-            target = self._next_pdf_target(target_dir, car_number, str(pdf.get("arquivo", source.name)), ordinal, source)
+            target = self._next_pdf_target(target_dir, target_car, str(pdf.get("arquivo", source.name)), ordinal, source)
         if self._rename_existing_pdf(source, target, summary):
             summary["arquivos_renomeados"] += 1
             summary["pdfs_renomeados"] += 1
@@ -987,13 +1312,38 @@ class VerraCarImporter:
         """Compara arquivos por assinatura binaria."""
         return VerraCarDiscovery._file_fingerprint(source) == VerraCarDiscovery._file_fingerprint(target)
 
-    def _copy_file(self, source: Path, target: Path, summary: Dict[str, Any]) -> bool:
-        """Copia um arquivo ou marca conflito sem sobrescrever o destino."""
+    @staticmethod
+    def _car_folder(target_root: Path, os_key: str, car_number: str) -> Path:
+        """Reutiliza pasta existente quando a grafia do CAR apenas mudou."""
+        cars_root = VeraDataStructureUtil.cars_folder(target_root, os_key)
+        requested = VerraCarDiscovery._car_identity(car_number)
+        for folder in sorted(path for path in cars_root.iterdir() if path.is_dir()) if cars_root.is_dir() else []:
+            if VerraCarDiscovery._car_identity(folder.name) == requested:
+                return folder
+        return cars_root / CarFileNaming.safe_component(car_number)
+
+    def _copy_file(
+        self,
+        source: Path,
+        target: Path,
+        summary: Dict[str, Any],
+        prefer_archive: bool = False,
+    ) -> bool:
+        """Copia sem duplicar e atualiza o destino quando a fonte e original."""
         try:
             if target.is_file():
                 if VerraCarDiscovery._file_fingerprint(source) == VerraCarDiscovery._file_fingerprint(target):
                     summary["arquivos_ja_iguais"] += 1
                     return False
+                if prefer_archive:
+                    shutil.copy2(source, target)
+                    summary["arquivos_substituidos_por_arquivo_original"] += 1
+                    summary["conflitos"].append({
+                        "tipo": "arquivo_destino_substituido_por_fonte_original",
+                        "origem": str(source),
+                        "destino": str(target),
+                    })
+                    return True
                 summary["conflitos"].append({
                     "tipo": "arquivo_diferente",
                     "origem": str(source),
@@ -1045,6 +1395,10 @@ class CarResumoWorkbook:
         "SHAPE AREA IMOVEL (ha)",
         "SHAPE COBERTURA SOLO (ha)",
         "SHAPE AREA RESERVA LEGAL (ha)",
+        "SHAPE AREA CONSOLIDADA (ha)",
+        "SHAPE SERVIDAO ADMINISTRATIVA (ha)",
+        "SHAPE MARCADORES (ha)",
+        "SHAPE CAR COMPLETO (ha)",
         "PDF",
         "STATUS",
     )
@@ -1057,6 +1411,8 @@ class CarResumoWorkbook:
         "AREA RESERVA LEGAL CAR (ha)",
         "SHAPE AREA IMOVEL (ha)",
         "SHAPE COBERTURA SOLO (ha)",
+        "SHAPE AREA CONSOLIDADA (ha)",
+        "SHAPE SERVIDAO ADMINISTRATIVA (ha)",
     )
     DOCUMENT_FIELDS = {
         "AREA TOTAL CAR (ha)": "area_total_ha",
@@ -1071,6 +1427,10 @@ class CarResumoWorkbook:
         "SHAPE AREA IMOVEL (ha)": "AREA_IMOVEL",
         "SHAPE COBERTURA SOLO (ha)": "COBERTURA_SOLO",
         "SHAPE AREA RESERVA LEGAL (ha)": "RESERVA_LEGAL",
+        "SHAPE AREA CONSOLIDADA (ha)": "AREA_CONSOLIDADA",
+        "SHAPE SERVIDAO ADMINISTRATIVA (ha)": "SERVIDAO_ADMINISTRATIVA",
+        "SHAPE MARCADORES (ha)": "MARCADORES",
+        "SHAPE CAR COMPLETO (ha)": "CAR_COMPLETO",
     }
 
     def __init__(self, logger: Optional[logging.Logger] = None) -> None:
@@ -1117,9 +1477,11 @@ class CarResumoWorkbook:
                 if not grouped:
                     for pdf in pdfs:
                         car_number = VerraCarImporter._pdf_target_car(pdf, set())
+                        if not VerraCarImporter._is_real_car(car_number):
+                            continue
                         grouped.setdefault(car_number, [])
                 if not grouped:
-                    grouped["SEM_CAR_IDENTIFICADO"] = []
+                    continue
 
                 for car_number, car_layers in sorted(grouped.items()):
                     pdf = self._select_pdf(pdfs, car_number, shape_cars, len(grouped))
@@ -1319,6 +1681,8 @@ class CarResumoWorkbook:
             totals[os_key]["AREA RESERVA LEGAL CAR (ha)"] += self._number(record.get("AREA RESERVA LEGAL (ha)")) or 0.0
             totals[os_key]["SHAPE AREA IMOVEL (ha)"] += self._number(record.get("SHAPE AREA IMOVEL (ha)")) or 0.0
             totals[os_key]["SHAPE COBERTURA SOLO (ha)"] += self._number(record.get("SHAPE COBERTURA SOLO (ha)")) or 0.0
+            totals[os_key]["SHAPE AREA CONSOLIDADA (ha)"] += self._number(record.get("SHAPE AREA CONSOLIDADA (ha)")) or 0.0
+            totals[os_key]["SHAPE SERVIDAO ADMINISTRATIVA (ha)"] += self._number(record.get("SHAPE SERVIDAO ADMINISTRATIVA (ha)")) or 0.0
         for values in totals.values():
             for header in self.SUMMARY_HEADERS[1:]:
                 values[header] = round(values[header], 4)
@@ -1356,6 +1720,304 @@ class CarResumoWorkbook:
                 temporary.unlink()
 
 
+class VerraCarExceptionReport:
+    """Escreve o relatorio operacional das excecoes encontradas."""
+
+    EXPECTED_CATEGORIES = ("APP", "AREA_IMOVEL", "COBERTURA_SOLO", "RESERVA_LEGAL", "USO_RESTRITO")
+
+    def write(
+        self,
+        report: Dict[str, Any],
+        import_summary: Dict[str, Any],
+        path: Path,
+    ) -> Dict[str, Any]:
+        """Gera um Markdown com resumo, excecoes e comparativo de conflitos."""
+        projects = list(report.get("fazendas", []))
+        farms = [farm for project in projects for farm in project.get("fazendas", [])]
+        conflicts = [
+            layer
+            for farm in farms
+            for layer in farm.get("camadas", [])
+            if layer.get("fingerprints_conflitantes")
+        ]
+        lines = [
+            "# Relatorio de excecoes dos CARs",
+            "",
+            f"- Gerado em: {datetime.now().strftime('%d/%m/%Y %H:%M:%S')}",
+            f"- Origem: `{report.get('pasta_mae', '')}`",
+            f"- Destino: `{report.get('verra_data', '')}`",
+            "- Regra de origem: ZIP/RAR original tem prioridade sobre shape solto.",
+            "- Duplicatas binariamente iguais sao consolidadas; arquivos diferentes nao sao duplicados.",
+            "- Areas de camadas poligonais sao calculadas pela uniao espacial das feicoes; feicoes sobrepostas nao sao somadas duas vezes.",
+            "- TerraID e `CAR_UISA_SHP` sao ignorados por nao representarem CAR individual.",
+            "",
+        ]
+        lines.extend(self._summary_table(projects, farms, conflicts, report))
+        lines.extend(self._import_summary(import_summary))
+        lines.extend(self._group_no_car(projects))
+        lines.extend(self._group_empty(farms, projects))
+        lines.extend(self._group_pdf_only(farms))
+        lines.extend(self._group_shapes_only(farms))
+        lines.extend(self._group_unidentified(farms))
+        lines.extend(self._group_ignored(report.get("camadas_ignoradas", [])))
+        lines.extend(self._group_category_gaps(farms))
+        lines.extend(self._group_conflicts(conflicts))
+        lines.extend(self._group_destination_extras(report))
+        lines.extend(self._group_pdfs_without_car(farms))
+        destination = Path(path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return {"arquivo": str(destination), "conflitos": len(conflicts)}
+
+    def _summary_table(
+        self,
+        projects: Sequence[Dict[str, Any]],
+        farms: Sequence[Dict[str, Any]],
+        conflicts: Sequence[Dict[str, Any]],
+        report: Dict[str, Any],
+    ) -> List[str]:
+        no_car = [project.get("os", "") for project in projects if project.get("status") == "pasta_06_CAR_ausente"]
+        pdf_only = self._farms_by_status(farms, "pdf_only")
+        shapes_only = self._farms_by_status(farms, "shapes_only")
+        unidentified_layers = self._unidentified_layers(farms)
+        unidentified_pdfs = self._unidentified_pdfs(farms)
+        ignored = report.get("camadas_ignoradas", [])
+        os_values = lambda values: ", ".join(sorted({str(value) for value in values}, key=self._sort_os)) or "—"
+        return [
+            "## Resumo executivo",
+            "",
+            "| Grupo | OSs envolvidas | Problema | Tratamento definido |",
+            "|---|---|---|---|",
+            f"| 1 — sem `06_CAR` | {os_values(no_car)} | OS sem CAR na origem | **OK — manter sem CAR** |",
+            f"| 2 — vazias/sem CAR | {os_values([farm.get('os', '') for farm in farms if self._farm_status(farm) == 'empty'])}, 133, 393 | Pastas vazias, técnicas ou sem CAR | **OK por enquanto** |",
+            f"| 3 — somente PDF | {os_values([farm.get('os', '') for farm in pdf_only])} | PDF sem shape | Sem ação neste momento |",
+            f"| 4 — somente shape | {os_values([farm.get('os', '') for farm in shapes_only])} | Shape sem PDF | Transferir shape válido para `VERRA_DATA` |",
+            f"| 5 — CAR não identificado no shape | {os_values([layer.get('os', '') for layer in unidentified_layers])} | Falta ler/vincular o campo CAR | Reprocessar atributo/nome |",
+            f"| 6 — PDF sem CAR | {os_values([pdf.get('os', '') for pdf in unidentified_pdfs])} | PDF sem identificação suficiente | Ignorar por enquanto |",
+            f"| 7 — camadas ignoradas/reclassificadas | {os_values([item.get('os', '') for item in ignored])} | TerraID, camada geral ou categoria não utilizada | Não importar |",
+            f"| 8 — conflitos | {os_values([layer.get('os', '') for layer in conflicts])} | Mais de um conteúdo para a mesma chave lógica | ZIP/RAR original vence |",
+            "",
+        ]
+
+    @staticmethod
+    def _import_summary(summary: Dict[str, Any]) -> List[str]:
+        return [
+            "## Resultado da importação desta execução",
+            "",
+            f"- Shapes importados/conferidos: `{summary.get('shapes_importados', 0)}`.",
+            f"- PDFs importados: `{summary.get('pdfs_importados', 0)}`.",
+            f"- Arquivos já iguais: `{summary.get('arquivos_ja_iguais', 0)}`.",
+            f"- Arquivos substituídos pela fonte original compactada: `{summary.get('arquivos_substituidos_por_arquivo_original', 0)}`.",
+            f"- Shapes legados `OUTRA` removidos: `{summary.get('shapes_outros_removidos', 0)}`.",
+            f"- Shapes sem CAR ignorados: `{summary.get('shapes_sem_car_ignorados', 0)}`.",
+            f"- PDFs sem CAR ignorados: `{summary.get('pdfs_sem_car_ignorados', 0)}`.",
+            f"- Erros: `{len(summary.get('erros', []))}`.",
+            "",
+        ]
+
+    def _group_no_car(self, projects: Sequence[Dict[str, Any]]) -> List[str]:
+        values = [project.get("os", "") for project in projects if project.get("status") == "pasta_06_CAR_ausente"]
+        return ["## Grupo 1 — OS sem `06_CAR`", "", f"**OSs:** {self._format_os(values)}", "", "Classificação: **OK**. A origem não possui pasta CAR; nada deve ser transferido.", ""]
+
+    def _group_empty(self, farms: Sequence[Dict[str, Any]], projects: Sequence[Dict[str, Any]]) -> List[str]:
+        values = [self._farm_label(farm) for farm in farms if self._farm_status(farm) == "empty"]
+        return ["## Grupo 2 — pastas vazias, técnicas ou OS sem CAR", "", f"**Unidades:** {self._format_values(values)}", "", "Classificação: **OK por enquanto**. `TerraID` não é CAR; `CAR_UISA_SHP` também não é CAR individual. As OS 133 e 393 permanecem sem CAR até que novos dados sejam fornecidos.", ""]
+
+    def _group_pdf_only(self, farms: Sequence[Dict[str, Any]]) -> List[str]:
+        values = [self._farm_label(farm) for farm in farms if self._farm_status(farm) == "pdf_only"]
+        return ["## Grupo 3 — somente PDF", "", f"**Unidades:** {self._format_values(values)}", "", "Classificação: sem ação nesta etapa. Não existe shape válido correspondente na origem.", ""]
+
+    def _group_shapes_only(self, farms: Sequence[Dict[str, Any]]) -> List[str]:
+        values = [self._farm_label(farm) for farm in farms if self._farm_status(farm) == "shapes_only"]
+        return ["## Grupo 4 — somente shape", "", f"**Unidades:** {self._format_values(values)}", "", "Tratamento aplicado: transferir somente os shapes válidos. O CAR é obtido primeiro da tabela de atributos e, se ausente, do nome da pasta/arquivo. A OS 221, CAR `PI-2208908-1925BE220C4A44C0B0C543E8E6699407`, usa preferencialmente o recibo da tabela de atributos.", ""]
+
+    def _group_unidentified(self, farms: Sequence[Dict[str, Any]]) -> List[str]:
+        values = self._unidentified_layers(farms)
+        lines = ["## Grupo 5 — shape sem CAR identificável", ""]
+        if not values:
+            return lines + ["Nenhum shape válido permaneceu sem CAR após a leitura da tabela de atributos.", ""]
+        lines.append(f"**Total:** {len(values)}")
+        lines.append("")
+        for layer in values:
+            lines.append(f"- OS {layer.get('os', '')} — `{layer.get('chave_unica', '')}` — fontes: {self._format_values(layer.get('fontes', []))}")
+        lines.append("")
+        return lines
+
+    def _group_ignored(self, ignored: Sequence[Dict[str, Any]]) -> List[str]:
+        lines = ["## Grupo 7 — camadas ignoradas ou fora do padrão CAR", ""]
+        if not ignored:
+            return lines + ["Nenhuma camada foi ignorada.", ""]
+        by_reason: Dict[str, List[Dict[str, Any]]] = {}
+        for item in ignored:
+            by_reason.setdefault(str(item.get("motivo", "")), []).append(item)
+        for reason, values in sorted(by_reason.items()):
+            os_values = self._format_os([item.get("os", "") for item in values])
+            lines.append(f"### `{reason}` — {len(values)} ocorrência(s) — OSs: {os_values}")
+            for item in values:
+                lines.append(f"- OS {item.get('os', '')} / `{item.get('pasta_fazenda', '')}` — `{item.get('membro', item.get('origem', ''))}`")
+            lines.append("")
+        return lines
+
+    def _group_category_gaps(self, farms: Sequence[Dict[str, Any]]) -> List[str]:
+        lines = ["## Cobertura de categorias", "", "As categorias abaixo são reconhecidas como válidas:", "", "`APP`, `AREA_IMOVEL`, `COBERTURA_SOLO`, `RESERVA_LEGAL`, `USO_RESTRITO`, `AREA_CONSOLIDADA`, `SERVIDAO_ADMINISTRATIVA`, `MARCADORES` e `CAR_COMPLETO`.", ""]
+        for farm in farms:
+            layers = farm.get("camadas", [])
+            if not layers:
+                continue
+            present = {str(layer.get("categoria", "")) for layer in layers}
+            missing = [category for category in self.EXPECTED_CATEGORIES if category not in present]
+            if missing:
+                lines.append(f"- {self._farm_label(farm)} — faltantes na origem: `{', '.join(missing)}`")
+        lines.append("")
+        return lines
+
+    def _group_conflicts(self, conflicts: Sequence[Dict[str, Any]]) -> List[str]:
+        lines = ["## Grupo 8 — conflitos de conteúdo", ""]
+        if not conflicts:
+            return lines + ["Nenhum conflito foi encontrado.", ""]
+        lines.append(f"**Total de chaves lógicas em conflito:** {len(conflicts)}")
+        lines.append("")
+        for index, layer in enumerate(conflicts, start=1):
+            lines.extend(self._conflict_block(index, layer))
+        return lines
+
+    def _conflict_block(self, index: int, layer: Dict[str, Any]) -> List[str]:
+        lines = [
+            f"### Conflito {index} — OS {layer.get('os', '')} — `{layer.get('chave_unica', '')}`",
+            "",
+            f"- Categoria: `{layer.get('categoria', '')}`",
+            f"- CAR: `{layer.get('numero_car', '') or 'não identificado'}`",
+            f"- Fonte vencedora: **{layer.get('fonte_preferencial', '')}**; regra: ZIP/RAR original primeiro.",
+            "",
+            "| Fonte | Arquivo/origem | Membro | Feições | Área (ha) | Fingerprint | Feições idênticas? | Geometrias idênticas? |",
+            "|---|---|---|---:|---:|---|---|---|",
+        ]
+        for detail in layer.get("detalhes_conflito", []):
+            origin = "<br>".join(str(value) for value in detail.get("origens", []))
+            member = "<br>".join(str(value) for value in detail.get("membros", []))
+            area = detail.get("area_total_ha")
+            area_text = "—" if area is None else f"{area:.4f}"
+            lines.append(
+                f"| {detail.get('fonte', '')} | `{origin}` | `{member}` | {detail.get('feicoes', 0)} | {area_text} | `{str(detail.get('fingerprint', ''))[:16]}` | {self._yes_no(detail.get('feicoes_iguais_ao_vencedor'))} | {self._yes_no(detail.get('geometrias_iguais_ao_vencedor'))} |"
+            )
+        lines.extend([
+            "",
+            "Interpretação: `fingerprint` diferente significa que os arquivos do shapefile não são binariamente idênticos. As duas colunas de identidade indicam se as feições completas ou somente as geometrias coincidem com a versão vencedora.",
+            "A coluna `Área (ha)` representa a área espacial única (união das geometrias), não a soma de registros sobrepostos.",
+            "",
+        ])
+        return lines
+
+    def _group_pdfs_without_car(self, farms: Sequence[Dict[str, Any]]) -> List[str]:
+        values = self._unidentified_pdfs(farms)
+        lines = ["## Grupo 6 — PDFs sem CAR identificável", "", "Classificação: **ignorar por enquanto**, conforme definido.", ""]
+        by_os: Dict[str, List[str]] = {}
+        for pdf in values:
+            by_os.setdefault(str(pdf.get("os", "")), []).append(str(pdf.get("arquivo", "")))
+        for os_key in sorted(by_os, key=self._sort_os):
+            lines.append(f"- OS {os_key} — {len(by_os[os_key])} PDF(s): {self._format_values(by_os[os_key])}")
+        lines.append("")
+        return lines
+
+    def _group_destination_extras(self, report: Dict[str, Any]) -> List[str]:
+        """Lista pastas CAR reais legadas que nao aparecem no inventario atual."""
+        root = Path(str(report.get("verra_data", "")))
+        expected: Dict[str, set[str]] = {}
+        for project in report.get("fazendas", []):
+            os_key = str(project.get("os", "")).strip()
+            values = expected.setdefault(os_key, set())
+            for farm in project.get("fazendas", []):
+                for layer in farm.get("camadas", []):
+                    car = str(layer.get("numero_car", "")).strip()
+                    if VerraCarImporter._is_real_car(car):
+                        values.add(VerraCarDiscovery._car_identity(car))
+                for pdf in farm.get("pdfs", []):
+                    car = str(pdf.get("numero_car_documento", "")).strip()
+                    if VerraCarImporter._is_real_car(car):
+                        values.add(VerraCarDiscovery._car_identity(car))
+        extras: List[Tuple[str, str, int, int]] = []
+        for os_folder in sorted(path for path in root.iterdir() if path.is_dir()) if root.is_dir() else []:
+            cars_root = os_folder / VeraDataStructureUtil.CARS_FOLDER
+            if not cars_root.is_dir():
+                continue
+            known = expected.get(os_folder.name, set())
+            for car_folder in sorted(path for path in cars_root.iterdir() if path.is_dir() and not path.name.startswith("SEM_CAR_IDENTIFICADO")):
+                if VerraCarDiscovery._car_identity(car_folder.name) in known:
+                    continue
+                shapes = len(list((car_folder / "Shapes").glob("*.shp"))) if (car_folder / "Shapes").is_dir() else 0
+                pdfs = len(list((car_folder / "PDF").glob("*.pdf"))) if (car_folder / "PDF").is_dir() else 0
+                extras.append((os_folder.name, car_folder.name, shapes, pdfs))
+        lines = ["## Pastas CAR reais preexistentes fora do inventario atual", ""]
+        if not extras:
+            return lines + ["Nenhuma pasta adicional foi encontrada.", ""]
+        lines.append("Estas pastas já existiam na `VERRA_DATA` e não foram removidas automaticamente porque possuem identificador real, mas não aparecem na leitura atual da origem. A decisão de excluir ou reconciliar deve ser manual.")
+        lines.append("")
+        lines.append("| OS | Pasta CAR | Shapes | PDFs |")
+        lines.append("|---|---|---:|---:|")
+        for os_key, folder, shapes, pdfs in extras:
+            lines.append(f"| {os_key} | `{folder}` | {shapes} | {pdfs} |")
+        lines.append("")
+        return lines
+
+    @staticmethod
+    def _farm_status(farm: Dict[str, Any]) -> str:
+        has_layers = bool(farm.get("camadas"))
+        has_pdfs = bool(farm.get("pdfs"))
+        if has_layers and has_pdfs:
+            return "mixed"
+        if has_layers:
+            return "shapes_only"
+        if has_pdfs:
+            return "pdf_only"
+        return "empty"
+
+    @classmethod
+    def _farm_label(cls, farm: Dict[str, Any]) -> str:
+        return f"OS {farm.get('os', '')} / `{farm.get('pasta_fazenda', '')}`"
+
+    @classmethod
+    def _farms_by_status(cls, farms: Sequence[Dict[str, Any]], status: str) -> List[Dict[str, Any]]:
+        return [farm for farm in farms if cls._farm_status(farm) == status]
+
+    @classmethod
+    def _unidentified_layers(cls, farms: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        return [
+            dict(layer, os=farm.get("os", ""))
+            for farm in farms
+            for layer in farm.get("camadas", [])
+            if not str(layer.get("numero_car", "")).strip()
+        ]
+
+    @classmethod
+    def _unidentified_pdfs(cls, farms: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        return [
+            dict(pdf, os=farm.get("os", ""))
+            for farm in farms
+            for pdf in farm.get("pdfs", [])
+            if not str(pdf.get("numero_car_documento", "")).strip()
+        ]
+
+    @staticmethod
+    def _format_os(values: Sequence[Any]) -> str:
+        clean = {str(value).strip() for value in values if str(value).strip()}
+        return ", ".join(sorted(clean, key=VerraCarExceptionReport._sort_os)) or "—"
+
+    @staticmethod
+    def _format_values(values: Sequence[Any]) -> str:
+        clean = [str(value) for value in values if str(value)]
+        return ", ".join(f"`{value}`" for value in clean) or "—"
+
+    @staticmethod
+    def _sort_os(value: Any) -> Tuple[int, str]:
+        text = str(value)
+        match = re.match(r"(\d+)", text)
+        return (int(match.group(1)) if match else 10**9, text)
+
+    @staticmethod
+    def _yes_no(value: Any) -> str:
+        return "sim" if value else "não"
+
+
 def configured_paths() -> Tuple[Path, Path]:
     """Resolve as pastas pelas preferencias oficiais do projeto."""
     preferences = Preferences.load_tool_prefs(
@@ -1386,10 +2048,16 @@ def main() -> int:
             allow_real_root=True,
         )
         workbook_summary = CarResumoWorkbook(logger).update(report, data_root)
+        exception_report = VerraCarExceptionReport().write(
+            report,
+            import_summary,
+            _REPOSITORY_ROOT / "docs" / "implementacoes" / "VerraCarExceptionsReport.md",
+        )
         result = {
             "descoberta": report,
             "importacao": import_summary,
             "resumo_os": workbook_summary,
+            "relatorio_excecoes": exception_report,
         }
         sys.stdout.write(json.dumps(result, ensure_ascii=True, indent=2))
         sys.stdout.write("\n")
