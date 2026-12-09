@@ -224,6 +224,21 @@ class ToolRegistry:
             category=CategoryTool.CENTRAL,
             show_in_toolbar=True,
         ),
+        ToolKey.CARS_DB.value: Tool(
+            name=ToolKey.CARS_DB.value,
+            title="Obter CARs",
+            widget_factory=_make_factory(
+                "plugins.cars_db.CarsPlugin",
+                "CarsPlugin",
+            ),
+            tooltip=(
+                "Localiza CARs em arquivos, pastas, ZIPs ou RARs e importa "
+                "shapes e PDFs padronizados por OS"
+            ),
+            tool_type=ToolType.VERRA,
+            category=CategoryTool.CENTRAL,
+            show_in_toolbar=True,
+        ),
         ToolKey.ICO_CONVERTER.value: Tool(
             name=ToolKey.ICO_CONVERTER.value,
             title="Conversor ICO",

@@ -15,6 +15,7 @@ Agir como engenheiro de software especializado no ecossistema **Aetheris ToolBox
   `VERRA_DATA/<OS>/CARs/<CAR>/Shapes` e `VERRA_DATA/<OS>/CARs/<CAR>/PDF`.
 - Não criar a pasta `08_Cards` nem alterar a convenção `CARs` da `VERRA_DATA`.
 - A ferramenta oficial de obtenção de CARs pode receber arquivo ou pasta, mas deve exigir a OS e evitar duplicatas; ZIP/RAR são fontes de leitura e não devem ser copiados para as pastas `Shapes`/`PDF`.
+- O botão **ATUALIZAR** compara uma OS, enquanto **ATUALIZAR BASE** percorre todas as OS com `VERRA_DATA/<OS>/CARs`; ambos atualizam a `VERRA_Farmer/<OS>/06_CAR`, não movem dados para `Old`, não criam backup automático e informam arquivos iguais, diferentes e novos.
 
 ## 📚 Skills Obrigatórias (consulte antes de codificar)
 

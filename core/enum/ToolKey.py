@@ -39,6 +39,7 @@ class ToolKey(str, Enum):
     OS_TRACKER = "OsTracker"
     FIREBASE = "Firebase"
     LIMITES_DB = "LimitesDb"
+    CARS_DB = "CarsDb"
 
     PYTHON_LIBRARY_MANAGER = "PythonLibraryManager"  # Ainda não implementado
 

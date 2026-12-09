@@ -1,3 +1,29 @@
+[1.37.0][2026.12.09][15:58] - Atualizacao de toda a base de CARs
+  - Adicionado o botao `ATUALIZAR BASE` na ferramenta `Obter CARs`.
+  - O botao percorre todas as OS que possuem `VERRA_DATA/<OS>/CARs` e sincroniza cada projeto correspondente em `VERRA_Farmer`.
+  - A operacao informa OS atualizadas, OS com problema e totais de arquivos iguais, diferentes e novos.
+  - O botao `ATUALIZAR` individual continua disponivel para uma unica OS.
+
+[1.36.1][2026.12.09][15:51] - Correcao do comportamento de ATUALIZAR CARs
+  - Removida a movimentacao automatica de conteudo para `06_CAR/Old`.
+  - ATUALIZAR agora somente compara `VERRA_DATA` e `VERRA_Farmer` e atualiza arquivos diferentes na pasta publica.
+  - Arquivos iguais sao mantidos; itens nao relacionados permanecem intactos e nenhum backup automatico e criado.
+
+[1.36.0][2026.12.09][15:38] - Atualizacao segura da VERRA_Farmer a partir da VERRA_DATA
+  - Adicionado o botao `ATUALIZAR` aos botoes de execucao da ferramenta `Obter CARs`.
+  - A atualizacao usa `VERRA_DATA/<OS>/CARs` como fonte e reorganiza a pasta publica em `06_CAR/<CAR>/Shapes|PDF`.
+  - A comparacao por assinatura informa arquivos iguais, diferentes e novos; os diferentes sao atualizados na pasta publica.
+  - O plugin nao move dados para `Old` e nao cria backup automatico.
+  - A atualizacao nao prossegue quando a VERRA_DATA nao possui CAR reconhecido para a OS.
+
+[1.35.0][2026.12.09][15:22] - Ferramenta oficial de obtencao e organizacao de CARs
+  - Criada a ferramenta `Obter CARs`, registrada por carregamento lazy no `ToolRegistry`.
+  - A entrada aceita arquivo ou pasta e analisa ZIP/RAR, PDFs e formatos vetoriais suportados.
+  - A OS passou a ser obrigatoria; o CAR pode ser identificado pelo nome/caminho ou pela tabela de atributos do shape.
+  - Shapes e PDFs sao padronizados e copiados para `VERRA_Farmer/<OS>/06_CAR/<CAR>/Shapes|PDF` e `VERRA_DATA/<OS>/CARs/<CAR>/Shapes|PDF`.
+  - ZIP/RAR permanecem somente como fontes; nenhum arquivo de origem e removido ou sobrescrito.
+  - Duplicatas sao evitadas por assinatura binaria e conflitos preservam o arquivo existente.
+
 [1.34.0][2026.12.09][14:15] - Areas CAR calculadas por uniao espacial
   - docs/implementacoes/VerraCarDiscoveryTest.py: areas de camadas poligonais passam a usar a uniao espacial das feicoes, evitando duplicidade quando o ZIP contem registros iguais ou sobrepostos.
   - VERRA_DATA continua recebendo somente shapes e PDFs padronizados; ZIPs permanecem na VERRA_Farmer, sem copia ou alteracao.
