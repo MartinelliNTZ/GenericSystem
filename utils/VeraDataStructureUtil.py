@@ -17,6 +17,8 @@ Raiz: ``<BASE_DADOS>/VERRA_DATA``
     <BASE_DADOS>/VERRA_DATA/<OS>/ZM/<OS>_zonas_manejo.shp     → zonas de manejo da OS
     <BASE_DADOS>/VERRA_DATA/<OS>/Areas/<OS>_areas_controle.shp → áreas de controle da OS
     <BASE_DADOS>/VERRA_DATA/<OS>/Centroides/<OS>_centroides.shp → centroides da OS
+    <BASE_DADOS>/VERRA_DATA/<OS>/CARs/<CAR>/Shapes/...       → camadas CAR
+    <BASE_DADOS>/VERRA_DATA/<OS>/CARs/<CAR>/PDF/...          → documentos CAR
 
 A raiz é resolvida por ``root()``, nesta ordem:
     1. variável de ambiente ``AETHERIS_VERRA_DATA``;
@@ -78,6 +80,7 @@ class VeraDataStructureUtil(FolderStructureUtil):
     ZONAS_FOLDER = "ZM"
     AREAS_FOLDER = "Areas"
     CENTROIDES_FOLDER = "Centroides"
+    CARS_FOLDER = "CARs"
 
     # As pastas de OS são nomeadas apenas pela CHAVE (sem prefixo).
     KEY_PREFIX = ""
@@ -91,6 +94,7 @@ class VeraDataStructureUtil(FolderStructureUtil):
         ZONAS_FOLDER: None,
         AREAS_FOLDER: None,
         CENTROIDES_FOLDER: None,
+        CARS_FOLDER: None,
     }
 
     # ── Raiz ────────────────────────────────────────────────────────
@@ -169,6 +173,11 @@ class VeraDataStructureUtil(FolderStructureUtil):
         """Pasta de um modo (``Limites`` | ``ZM`` | ``Areas``) dentro da pasta da OS."""
         return cls.os_folder(root, os_key) / folder_name
 
+    @classmethod
+    def cars_folder(cls, root: Optional[Path], os_key: str) -> Path:
+        """Pasta dos CARs de uma OS dentro da VERRA_DATA."""
+        return cls.os_folder(root, os_key) / cls.CARS_FOLDER
+
     # ── Materialização ──────────────────────────────────────────────
 
     @classmethod
@@ -195,6 +204,16 @@ class VeraDataStructureUtil(FolderStructureUtil):
         return cls.ensure_folder(
             cls.mode_folder(root, os_key, folder_name), tool_key=tool_key
         )
+
+    @classmethod
+    def ensure_cars_folder(
+        cls,
+        root: Optional[Path],
+        os_key: str,
+        tool_key: str = _TOOL,
+    ) -> Path:
+        """Garante a pasta ``CARs`` de uma OS na VERRA_DATA."""
+        return cls.ensure_folder(cls.cars_folder(root, os_key), tool_key=tool_key)
 
 
 VeraDataStructureUtil.derive()

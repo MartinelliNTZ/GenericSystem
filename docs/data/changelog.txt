@@ -1,3 +1,19 @@
+[1.29.0][2026.12.08][17:56] - Importacao real autorizada de CARs e atualizacao do resumo por OS
+  - docs/implementacoes/VerraCarDiscoveryTest.py: a descoberta passa a localizar todas as OS reconhecidas na VERRA_Farmer quando nenhuma lista e informada, identificando CARs mesmo quando o numero aparece embutido no nome da fazenda.
+  - docs/implementacoes/VerraCarDiscoveryTest.py: a execucao principal importa shapes e PDFs para `<OS>/CARs/<CAR>/...`, preserva arquivos diferentes sem sobrescrever e usa chaves estaveis para shapes sem CAR legivel, evitando duplicatas.
+  - docs/implementacoes/VerraCarDiscoveryTest.py: nova aba `CARs` no `resumo_os.xlsx`, com uma linha por CAR/fazenda, areas documentais e areas calculadas dos shapes; a aba `Resumo` recebe totais agregados por OS.
+  - VERRA_DATA real: excecao explicitamente autorizada foi executada; segunda execucao confirmou 0 novos arquivos, 1.414 arquivos ja iguais, 0 erros e 23 conflitos preservados sem sobrescrita.
+
+[1.28.0][2026.12.08][17:40] - Importação controlada de CARs para a VERRA_DATA
+  - docs/implementacoes/VerraCarDiscoveryTest.py: NOVO `VerraCarImporter`, com destino padronizado em `<OS>/CARs/<CAR>/Shapes/<CATEGORIA>` e `<OS>/CARs/<CAR>/PDF`, preservando os sidecars dos shapefiles e copiando PDFs associados.
+  - docs/implementacoes/VerraCarDiscoveryTest.py: PDFs duplicados são consolidados por hash; o número do CAR do documento pode vir do índice existente `car_dados.json`; identificadores de shape e documento permanecem separados quando divergem.
+  - docs/implementacoes/VerraCarDiscoveryTest.py: a cópia é idempotente, não sobrescreve arquivos diferentes e bloqueia a VERRA_DATA real por padrão; a importação foi validada em pasta temporária com 9 shapes, 3 PDFs e segunda execução sem cópias duplicadas.
+  - utils/VeraDataStructureUtil.py, docs/skills/SKILL_UTILS.md e docs/skills/CatalogoClasses.md: nova pasta privada `CARs` e helpers `cars_folder`/`ensure_cars_folder` documentados.
+
+[1.27.0][2026.12.08][17:31] - Descoberta segura de camadas CAR nas OS 187 e 201
+  - docs/implementacoes/VerraCarDiscoveryTest.py: NOVO script somente leitura que percorre `06_CAR`, identifica shapefiles soltos e ZIPs aninhados, calcula metadados/áreas em hectares e gera inventário JSON sem alterar `VERRA_Farmer` ou `VERRA_DATA`.
+  - docs/implementacoes/VerraCarDiscoveryTest.py: fontes duplicadas são consolidadas por assinatura dos sidecars e por chave lógica `OS + fazenda + CAR + categoria`; CARs diferentes com geometrias iguais não são fundidos e conflitos de conteúdo ficam sinalizados.
+
 [1.26.0][2026.11.13][23:22] - Base de Limites: novo tipo Zonas de Manejo Refinadas
   - plugins/limites_db/LimitesService.py: novo `MODE_ZONAS_REFINADAS`, com as mesmas regras, campos e enriquecimento de Zonas de Manejo, mas completão, arquivos por OS, centroides e chave de banco independentes (`zonas_manejo_refinadas`); IMPORTAR, ATUALIZAR e ATUALIZAR BASE cobrem o novo modo.
   - plugins/limites_db/LimitesPlugin.py: novo modo no GridRadio e mapeamento de campos próprio para zona refinada; o campo de manejo continua opcional.

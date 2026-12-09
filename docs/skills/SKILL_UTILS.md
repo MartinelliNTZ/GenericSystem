@@ -399,7 +399,7 @@ com a **sua própria** estrutura declarada em uma subclasse:
 | Raiz | Subclasse | Estrutura |
 |---|---|---|
 | `VERRA_Farmer` — informação **PÚBLICA** | `utils.ProjectStructureUtil` | `01_...`/`14_RELATORIOS` + anos |
-| `VERRA_DATA` — informação **PRIVADA** | `utils.VeraDataStructureUtil` | `Consolidado/` + `<OS>/Limites` + `<OS>/ZM` + `<OS>/Areas` + `<OS>/Centroides` |
+| `VERRA_DATA` — informação **PRIVADA** | `utils.VeraDataStructureUtil` | `Consolidado/` + `<OS>/Limites` + `<OS>/ZM` + `<OS>/Areas` + `<OS>/Centroides` + `<OS>/CARs/<CAR>` |
 
 Cada subclasse declara apenas `ROOT_NAME`, `STRUCTURE` (fonte única do conteúdo
 de UMA pasta-chave), `KEY_PREFIX` (`OS_` na pública, `""` na privada),
@@ -469,6 +469,8 @@ preferência `ProjectStructure.verra_data_folder` →
 <BASE_DADOS>/VERRA_DATA/<OS>/ZM/<OS>_zonas_manejo.shp     → zonas de manejo da OS
 <BASE_DADOS>/VERRA_DATA/<OS>/Areas/<OS>_areas_controle.shp → áreas de controle da OS
 <BASE_DADOS>/VERRA_DATA/<OS>/Centroides/<OS>_centroides.shp → centroides da OS
+<BASE_DADOS>/VERRA_DATA/<OS>/CARs/<CAR>/Shapes/<CATEGORIA>/... → camadas CAR
+<BASE_DADOS>/VERRA_DATA/<OS>/CARs/<CAR>/PDF/... → documentos CAR
 ```
 
 As pastas de OS são nomeadas apenas pela CHAVE (`220`) e `Consolidado` é
@@ -483,6 +485,8 @@ VeraDataStructureUtil.folder(root, "220")    # pasta de UMA OS
 VeraDataStructureUtil.consolidated_folder(root)
 VeraDataStructureUtil.mode_folder(root, "220", VeraDataStructureUtil.ZONAS_FOLDER)
 VeraDataStructureUtil.ensure_mode_folder(root, "220", VeraDataStructureUtil.LIMITES_FOLDER)
+VeraDataStructureUtil.cars_folder(root, "220")
+VeraDataStructureUtil.ensure_cars_folder(root, "220")
 ```
 
 O modo de zonas refinadas reutiliza a pasta privada `ZM`, mantendo arquivos
@@ -491,6 +495,7 @@ independentes: `Consolidado/zonas_manejo_refinadas.shp` e
 
 Constantes: `LIMITES_FOLDER` (`Limites`), `ZONAS_FOLDER` (`ZM`),
 `AREAS_FOLDER` (`Areas`), `CENTROIDES_FOLDER` (`Centroides`),
+`CARS_FOLDER` (`CARs`),
 `CONSOLIDATED_FOLDER` (`Consolidado`).
 
 ### `utils.MalhaLookup` — ponto → polígono em MALHAS públicas (OFFLINE)
