@@ -465,7 +465,13 @@ class CarsService(BaseUtil):
         while queue:
             archive, depth = queue.pop(0)
             if depth > 3:
-                scan.problems.append(f"Arquivo compactado ignorado por profundidade: {archive}")
+                message = f"Arquivo compactado ignorado por profundidade: {archive}"
+                scan.problems.append(message)
+                cls._get_logger(_TOOL_KEY, cls.__name__).warning(
+                    message,
+                    code="CAR_ARCHIVE_DEPTH",
+                    path=str(archive),
+                )
                 continue
             target = temp_root / f"archive_{counter:03d}"
             counter += 1
@@ -541,11 +547,25 @@ class CarsService(BaseUtil):
     ) -> None:
         marker_text = cls._normalize(path.name + " " + str(path.parent))
         if any(marker in marker_text for marker in _IGNORED_MARKERS):
-            scan.ignored.append(f"Shape ignorado: {path.name}")
+            reason = "Shape ignorado por ser TerraID/CAR_UISA_SHP"
+            scan.ignored.append(f"{reason}: {path}")
+            cls._get_logger(_TOOL_KEY, cls.__name__).info(
+                reason,
+                code="CAR_SHAPE_IGNORED_MARKER",
+                path=str(path),
+            )
             return
-        cars = cls._cars_from_shape(path)
+        cars, read_problem = cls._cars_from_shape(path)
+        if read_problem:
+            scan.problems.append(read_problem)
         if not cars:
-            scan.ignored.append(f"Shape sem CAR identificável: {path.name}")
+            reason = f"Shape sem CAR identificável: {path}"
+            scan.ignored.append(reason)
+            cls._get_logger(_TOOL_KEY, cls.__name__).warning(
+                reason,
+                code="CAR_SHAPE_IGNORED_NO_CAR",
+                path=str(path),
+            )
             return
         category = cls._category(path)
         files = cls._shape_files(path)
@@ -582,6 +602,7 @@ class CarsService(BaseUtil):
                 raw = path.read_bytes()[:4_000_000].decode("latin-1", errors="ignore")
                 cars = cls._cars_from_text(raw)
             except OSError as e:
+                scan.problems.append(f"Falha ao ler PDF {path}: {e}")
                 cls._get_logger(_TOOL_KEY, cls.__name__).warning(
                     "Falha ao ler texto do PDF",
                     code="CAR_PDF_READ_WARN",
@@ -589,7 +610,13 @@ class CarsService(BaseUtil):
                     error=str(e),
                 )
         if not cars:
-            scan.ignored.append(f"PDF sem CAR identificável: {path.name}")
+            reason = f"PDF sem CAR identificável: {path}"
+            scan.ignored.append(reason)
+            cls._get_logger(_TOOL_KEY, cls.__name__).warning(
+                reason,
+                code="CAR_PDF_IGNORED_NO_CAR",
+                path=str(path),
+            )
             return
         document_type = cls._pdf_type(path)
         for car in cars:
@@ -605,9 +632,10 @@ class CarsService(BaseUtil):
             )
 
     @classmethod
-    def _cars_from_shape(cls, path: Path) -> list[str]:
+    def _cars_from_shape(cls, path: Path) -> tuple[list[str], str]:
         values: list[str] = []
         read_ok = False
+        read_problem = ""
         try:
             gdf = VectorLayerSource.read_geodataframe(str(path), tool_key=_TOOL_KEY)
             read_ok = True
@@ -618,6 +646,7 @@ class CarsService(BaseUtil):
                 for value in gdf[field_name].dropna().tolist():
                     values.extend(cls._cars_from_text(str(value)))
         except Exception as e:
+            read_problem = f"Falha ao ler tabela de atributos do shape {path}: {e}"
             cls._get_logger(_TOOL_KEY, cls.__name__).warning(
                 "Shape não pôde ser lido para buscar o CAR na tabela",
                 code="CAR_ATTRIBUTE_READ_WARN",
@@ -625,9 +654,9 @@ class CarsService(BaseUtil):
                 error=str(e),
             )
         if not read_ok and path.suffix.lower() != ".shp":
-            return []
+            return [], read_problem
         values.extend(cls._cars_from_text(str(path)))
-        return sorted(set(values))
+        return sorted(set(values)), read_problem
 
     @classmethod
     def _deduplicate(cls, scan: CarsScan) -> None:
@@ -641,7 +670,13 @@ class CarsService(BaseUtil):
         for item in sorted(items, key=lambda value: (value.car, value.category, value.source_kind != "archive", str(value.primary))):
             key = (item.car, item.category, item.fingerprint)
             if key in seen:
-                scan.ignored.append(f"Shape duplicado: {item.primary.name}")
+                reason = f"Shape duplicado: {item.primary}"
+                scan.ignored.append(reason)
+                CarsService._get_logger(_TOOL_KEY, "CarsService").info(
+                    reason,
+                    code="CAR_SHAPE_IGNORED_DUPLICATE",
+                    path=str(item.primary),
+                )
                 continue
             seen.add(key)
             result.append(item)

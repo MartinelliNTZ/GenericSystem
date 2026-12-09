@@ -16,10 +16,8 @@ from plugins.cars_db.CarsService import (
     CarsWorker,
 )
 from resources.widgets.GroupPainel import GroupPainel
-from resources.widgets.SeparatorWidget import SeparatorWidget
 from resources.widgets.complex.GridComplexSelector import GridComplexSelector
 from resources.widgets.grid.GridGroupPainel import GridGroupPainel
-from resources.widgets.grid.GridLabel import GridLabel
 from resources.widgets.grid.GridLineEdit import GridLineEdit
 from utils.MessageBox import MessageBox
 
@@ -137,24 +135,6 @@ class CarsPlugin(BasePlugin):
         manual_panel.group_layout.addWidget(self._manual)
         self.main_layout.addWidget(GridGroupPainel(manual_panel))
 
-        summary_panel = GroupPainel("Resumo da descoberta")
-        summary_panel.group_layout.addWidget(SeparatorWidget(orientation="horizontal"))
-        self._summary = GridLabel(
-            {
-                "source": {"label": "Entrada", "value": "—"},
-                "os": {"label": "OS", "value": "—"},
-                "cars": {"label": "CARs identificados", "value": "—"},
-                "shapes": {"label": "Shapes", "value": "0"},
-                "pdfs": {"label": "PDFs", "value": "0"},
-                "ignored": {"label": "Ignorados", "value": "0"},
-                "problems": {"label": "Problemas", "value": "0"},
-                "destinations": {"label": "Destino", "value": "Será resolvido ao importar"},
-            },
-            columns=2,
-        )
-        summary_panel.group_layout.addWidget(self._summary)
-        self.main_layout.addWidget(GridGroupPainel(summary_panel))
-
     def _inspect_saved_path(self) -> None:
         path = self._selector[self._SELECTOR_KEY].path()
         if path and os.path.exists(path) and self._manual.get("os").strip():
@@ -166,7 +146,6 @@ class CarsPlugin(BasePlugin):
         self.save_prefs()
         path = paths[0] if paths else ""
         if not path:
-            self._reset_summary()
             return
         if not self._manual.get("os").strip():
             self.page.set_badge(self.page.INFO)
@@ -306,14 +285,8 @@ class CarsPlugin(BasePlugin):
         if generation != self._generation:
             return
         self._finish_execution()
-        self._update_summary(payload)
+        self._emit_payload_console(payload)
         if self._last_dry_run:
-            SignalManager.instance().console_message.emit(
-                "Análise concluída: "
-                f"{payload.get('shapes_found', 0)} shape(s), "
-                f"{payload.get('pdfs_found', 0)} PDF(s), "
-                f"{len(payload.get('cars', []))} CAR(s)."
-            )
             return
         if self._last_base_sync:
             failed = payload.get("failed_os", []) or []
@@ -432,35 +405,47 @@ class CarsPlugin(BasePlugin):
         SignalManager.instance().execution_finished.emit(self.tool_key)
         SignalManager.instance().progress_update.emit(0.0)
 
-    def _update_summary(self, payload: dict) -> None:
+    def _emit_payload_console(self, payload: dict) -> None:
+        """Publica uma saída organizada no Console global e no logger."""
+        source = _path_text(payload.get("input_path", ""))
         cars = payload.get("cars", []) or []
-        destinations = payload.get("destinations", []) or []
-        self._summary.set_values(
-            {
-                "source": payload.get("source", _path_text(payload.get("input_path", ""))),
-                "os": payload.get("os_key", "—"),
-                "cars": ", ".join(cars) if cars else "Nenhum",
-                "shapes": str(payload.get("shapes_found", 0)),
-                "pdfs": str(payload.get("pdfs_found", 0)),
-                "ignored": str(len(payload.get("ignored", []) or [])),
-                "problems": str(len(payload.get("problems", []) or [])),
-                "destinations": " | ".join(destinations) if destinations else "Será resolvido ao importar",
-            }
+        self._console(
+            "[CARs] RESUMO DA OPERAÇÃO",
+            f"Entrada: {source}",
+            f"OS: {payload.get('os_key', '—')}",
+            f"CARs identificados: {len(cars)}",
+            f"Shapes: {payload.get('shapes_found', 0)} | PDFs: {payload.get('pdfs_found', 0)}",
+            f"Ignorados: {len(payload.get('ignored', []) or [])} | Problemas: {len(payload.get('problems', []) or [])}",
+        )
+        self._console_items("IGNORADOS", payload.get("ignored", []), "INFO")
+        self._console_items("PROBLEMAS", payload.get("problems", []), "ERRO")
+        self.logger.info(
+            "Resultado da operação de CARs",
+            code="CAR_OPERATION_SUMMARY",
+            input_path=payload.get("input_path", ""),
+            os_key=payload.get("os_key", ""),
+            cars=len(cars),
+            shapes=payload.get("shapes_found", 0),
+            pdfs=payload.get("pdfs_found", 0),
+            ignored=len(payload.get("ignored", []) or []),
+            problems=len(payload.get("problems", []) or []),
         )
 
-    def _reset_summary(self) -> None:
-        self._summary.set_values(
-            {
-                "source": "—",
-                "os": self._manual.get("os").strip() or "—",
-                "cars": "—",
-                "shapes": "0",
-                "pdfs": "0",
-                "ignored": "0",
-                "problems": "0",
-                "destinations": "Será resolvido ao importar",
-            }
-        )
+    def _console_items(self, title: str, items: list, level: str) -> None:
+        values = [str(item) for item in items if str(item).strip()]
+        if not values:
+            return
+        self._console(f"[CARs] {title} ({len(values)})", level=level)
+        for index, value in enumerate(values, start=1):
+            self._console(f"  {index:03d}. {value}", level=level)
+
+    @staticmethod
+    def _console(*lines: str, level: str = "INFO") -> None:
+        prefix = f"[CARs][{level}]"
+        signal = SignalManager.instance().console_message
+        signal.emit(prefix)
+        for line in lines:
+            signal.emit(line)
 
     def _show_config_warning(self, error: ValueError) -> None:
         self.logger.warning("Configuração de CAR incompleta", code="CAR_CONFIG_INVALID", error=str(error))
@@ -468,6 +453,6 @@ class CarsPlugin(BasePlugin):
 
 
 def _path_text(value: str) -> str:
-    """Retorna o nome curto da entrada para o resumo da interface."""
+    """Retorna o nome curto da entrada para o Console global."""
     text = str(value or "").strip()
     return os.path.basename(text) if text else "—"

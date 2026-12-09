@@ -1,3 +1,9 @@
+[1.38.0][2026.12.09][16:50] - Saida organizada no Console global dos CARs
+  - Removido o painel local de resumo/saída da ferramenta `Obter CARs`.
+  - Descoberta, ignorados, problemas, importação e atualizações agora são enviados ao Console global em seções organizadas.
+  - Ignorados passaram a informar motivo e caminho; falhas de leitura de atributos e PDFs entram também como problemas compreensíveis.
+  - O `CarsService` registra resumos e ocorrências individuais no logger com códigos e caminhos.
+
 [1.37.0][2026.12.09][15:58] - Atualizacao de toda a base de CARs
   - Adicionado o botao `ATUALIZAR BASE` na ferramenta `Obter CARs`.
   - O botao percorre todas as OS que possuem `VERRA_DATA/<OS>/CARs` e sincroniza cada projeto correspondente em `VERRA_Farmer`.

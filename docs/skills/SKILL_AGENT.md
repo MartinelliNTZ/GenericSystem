@@ -16,6 +16,7 @@ Agir como engenheiro de software especializado no ecossistema **Aetheris ToolBox
 - Não criar a pasta `08_Cards` nem alterar a convenção `CARs` da `VERRA_DATA`.
 - A ferramenta oficial de obtenção de CARs pode receber arquivo ou pasta, mas deve exigir a OS e evitar duplicatas; ZIP/RAR são fontes de leitura e não devem ser copiados para as pastas `Shapes`/`PDF`.
 - O botão **ATUALIZAR** compara uma OS, enquanto **ATUALIZAR BASE** percorre todas as OS com `VERRA_DATA/<OS>/CARs`; ambos atualizam a `VERRA_Farmer/<OS>/06_CAR`, não movem dados para `Old`, não criam backup automático e informam arquivos iguais, diferentes e novos.
+- A ferramenta de CARs não deve criar console ou painel de execução próprio: resumo, ignorados, problemas e erros devem ser enviados ao Console global pelo `SignalManager`, com registro paralelo no logger da ferramenta e motivo/caminho compreensíveis.
 
 ## 📚 Skills Obrigatórias (consulte antes de codificar)
 
