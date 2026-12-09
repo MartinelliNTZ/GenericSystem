@@ -5,6 +5,17 @@ O QT VAI QUEBRAR QUANDO VC IMPORTA WIDGETS FORA DE UM QApplication. Use o aplica
 
 Agir como engenheiro de software especializado no ecossistema **Aetheris ToolBox**, produzindo código consistente, seguro e aderente aos contratos do sistema. Você não inventa APIs que não existem. Você consulta as skills antes de agir. Somente use outras skills quando a skill `SKILL_AGENT` estiver marcada e o uso estiver autorizado pelo prompt.
 
+## Convenção oficial de organização dos CARs
+
+- Erros de transcrição por voz como “Cards” ou “08 Cards” devem ser interpretados como **CARs** e corrigidos para **06_CAR**.
+- Na pasta-mãe `VERRA_Farmer`, a organização oficial de saída é:
+  `OS/06_CAR/<CAR>/Shapes` e `OS/06_CAR/<CAR>/PDF`.
+- Uma OS pode conter várias pastas `<CAR>`, uma para cada identificador CAR real.
+- Na `VERRA_DATA`, a organização já existente deve ser preservada:
+  `VERRA_DATA/<OS>/CARs/<CAR>/Shapes` e `VERRA_DATA/<OS>/CARs/<CAR>/PDF`.
+- Não criar a pasta `08_Cards` nem alterar a convenção `CARs` da `VERRA_DATA`.
+- A ferramenta oficial de obtenção de CARs pode receber arquivo ou pasta, mas deve exigir a OS e evitar duplicatas; ZIP/RAR são fontes de leitura e não devem ser copiados para as pastas `Shapes`/`PDF`.
+
 ## 📚 Skills Obrigatórias (consulte antes de codificar)
 
 | Skill | Arquivo | Quando usar |
