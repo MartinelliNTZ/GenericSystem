@@ -469,9 +469,15 @@ preferência `ProjectStructure.verra_data_folder` →
 <BASE_DADOS>/VERRA_DATA/<OS>/ZM/<OS>_zonas_manejo.shp     → zonas de manejo da OS
 <BASE_DADOS>/VERRA_DATA/<OS>/Areas/<OS>_areas_controle.shp → áreas de controle da OS
 <BASE_DADOS>/VERRA_DATA/<OS>/Centroides/<OS>_centroides.shp → centroides da OS
-<BASE_DADOS>/VERRA_DATA/<OS>/CARs/<CAR>/Shapes/<CATEGORIA>/... → camadas CAR
+<BASE_DADOS>/VERRA_DATA/<OS>/CARs/<CAR>/Shapes/... → camadas CAR
 <BASE_DADOS>/VERRA_DATA/<OS>/CARs/<CAR>/PDF/... → documentos CAR
 ```
+
+Nomenclatura padronizada dos CARs: cada camada usa o formato
+`<CAR>_<CATEGORIA>.<extensão>` e cada documento usa
+`<CAR>_<TIPO_DOCUMENTO>[_NN].pdf`. O tipo do documento é classificado pelo
+nome original, com categorias como `DEMONSTRATIVO`, `RECIBO`, `SIMCAR`,
+`CONSULTA_SICAR`, `MAPA`, `CANCELADO`, `DECLARACAO`, `CAR` e `OUTRO`.
 
 As pastas de OS são nomeadas apenas pela CHAVE (`220`) e `Consolidado` é
 **reservada** (não entra na descoberta):

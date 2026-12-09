@@ -1,3 +1,18 @@
+[1.32.0][2026.12.09][11:45] - Shapes dos CARs sem subpastas de categoria
+  - docs/implementacoes/VerraCarDiscoveryTest.py: shapes passam a ser gravados diretamente em `<OS>/CARs/<CAR>/Shapes`, mantendo o nome `<CAR>_<CATEGORIA>.<ext>`.
+  - docs/implementacoes/VerraCarDiscoveryTest.py: migração segura move arquivos de antigas subpastas `Shapes/<CATEGORIA>` para `Shapes`, remove cópias idênticas e preserva conflitos.
+  - VERRA_DATA real: 1.239 arquivos de shapes foram achatados, 254 diretórios vazios antigos removidos, 0 duplicatas e 0 erros; `VERRA_Farmer` e `resumo_os.xlsx` permaneceram sem alteração.
+
+[1.31.0][2026.12.09][11:11] - Migracao autorizada dos nomes dos CARs na VERRA_DATA
+  - VERRA_DATA/<OS>/CARs/**: autorizacao temporaria do usuario aplicada somente a esta pasta; VERRA_Farmer e resumo_os.xlsx nao foram modificados nesta execucao.
+  - VERRA_DATA real: 175 PDFs renomeados por hash para `<CAR>_<TIPO_DOCUMENTO>.pdf`, 1.239 arquivos ja iguais, 254 shapes conferidos, 0 erros e 23 conflitos mantidos sem sobrescrita.
+
+[1.30.0][2026.12.09][10:57] - Padronizacao dos nomes de PDFs e shapes CAR
+  - docs/implementacoes/VerraCarDiscoveryTest.py: nova `CarFileNaming` classifica PDFs em `DEMONSTRATIVO`, `RECIBO`, `SIMCAR`, `CONSULTA_SICAR`, `MAPA`, `CANCELADO`, `DECLARACAO`, `CAR` ou `OUTRO`.
+  - docs/implementacoes/VerraCarDiscoveryTest.py: PDFs passam a usar `<CAR>_<TIPO_DOCUMENTO>.pdf`, com sufixos `_02`, `_03` para documentos distintos do mesmo tipo; shapes usam `<CAR>_<CATEGORIA>.<ext>`.
+  - docs/implementacoes/VerraCarDiscoveryTest.py: PDFs antigos iguais são renomeados por hash para o padrão, sem sobrescrever conteúdo diferente; a operação permanece idempotente.
+  - Validacao temporaria: 187/201 migraram 3 PDFs antigos sem cópias duplicadas; a OS 141 gerou nomes distintos para tipos `CAR`, `RECIBO` e `SIMCAR`.
+
 [1.29.0][2026.12.08][17:56] - Importacao real autorizada de CARs e atualizacao do resumo por OS
   - docs/implementacoes/VerraCarDiscoveryTest.py: a descoberta passa a localizar todas as OS reconhecidas na VERRA_Farmer quando nenhuma lista e informada, identificando CARs mesmo quando o numero aparece embutido no nome da fazenda.
   - docs/implementacoes/VerraCarDiscoveryTest.py: a execucao principal importa shapes e PDFs para `<OS>/CARs/<CAR>/...`, preserva arquivos diferentes sem sobrescrever e usa chaves estaveis para shapes sem CAR legivel, evitando duplicatas.

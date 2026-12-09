@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from openpyxl import Workbook, load_workbook
+from openpyxl import load_workbook
 from openpyxl.styles import Font
 
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -45,6 +45,59 @@ class VerraCarDiscoveryConfig:
     OS_KEYS: Tuple[str, ...] = ()
     CAR_FOLDER = "06_CAR"
     MAX_ARCHIVE_DEPTH = 5
+
+
+class CarFileNaming:
+    """Define nomes estaveis para arquivos associados a um CAR."""
+
+    PDF_TYPES = (
+        ("cancelado", "CANCELADO"),
+        ("demonstrativo", "DEMONSTRATIVO"),
+        ("recibo", "RECIBO"),
+        ("inscricaonocar", "RECIBO"),
+        ("inscricaocar", "RECIBO"),
+        ("simcar", "SIMCAR"),
+        ("sicar", "CONSULTA_SICAR"),
+        ("mapa", "MAPA"),
+        ("declaracao", "DECLARACAO"),
+        ("car", "CAR"),
+    )
+
+    @classmethod
+    def pdf_type(cls, file_name: str) -> str:
+        """Classifica o PDF pelo nome original, mantendo uma categoria explicita."""
+        normalized = cls._normalize(file_name)
+        for token, document_type in cls.PDF_TYPES:
+            if token in normalized:
+                return document_type
+        return "OUTRO"
+
+    @classmethod
+    def pdf_file_name(cls, car_number: str, original_name: str, ordinal: int = 1) -> str:
+        """Gera o nome padrao do PDF, com sufixo apenas quando necessario."""
+        car = cls.safe_component(car_number) or "SEM_CAR_IDENTIFICADO"
+        document_type = cls.pdf_type(original_name)
+        suffix = "" if ordinal <= 1 else f"_{ordinal:02d}"
+        return f"{car}_{document_type}{suffix}.pdf"
+
+    @classmethod
+    def shape_stem(cls, car_number: str, category: str) -> str:
+        """Gera o nome padrao do shapefile e dos seus sidecars."""
+        car = cls.safe_component(car_number) or "SEM_CAR_IDENTIFICADO"
+        return f"{car}_{cls.safe_component(category).upper()}"
+
+    @staticmethod
+    def safe_component(value: str) -> str:
+        """Normaliza um componente para uso seguro no Windows."""
+        clean = re.sub(r'[<>:"/\\|?*]+', "_", value.strip()).rstrip(" .")
+        return clean or "SEM_CAR_IDENTIFICADO"
+
+    @staticmethod
+    def _normalize(value: str) -> str:
+        """Remove acentos e separadores para classificação por palavras-chave."""
+        decomposed = unicodedata.normalize("NFKD", value)
+        without_accents = "".join(char for char in decomposed if not unicodedata.combining(char))
+        return re.sub(r"[^a-z0-9]", "", without_accents.lower())
 
 
 @dataclass
@@ -119,6 +172,7 @@ class PdfCandidate:
         """Converte o documento para um payload JSON simples."""
         return {
             "arquivo": self.file_name,
+            "tipo_documento": CarFileNaming.pdf_type(self.file_name),
             "caminho_relativo": self.relative_path,
             "fonte_primaria": self.source_path,
             "numero_car_documento": self.car_number,
@@ -614,6 +668,7 @@ class VerraCarImporter:
         target = Path(target_root).expanduser()
         self._guard_target(target, allow_real_root)
         summary = self._empty_summary(target)
+        self._flatten_existing_shapes(target, summary)
         for project in report.get("fazendas", []):
             self._import_project(project, target, summary)
         return summary
@@ -626,11 +681,83 @@ class VerraCarImporter:
             "destino": str(target),
             "arquivos_copiados": 0,
             "arquivos_ja_iguais": 0,
+            "arquivos_renomeados": 0,
+            "arquivos_achatados": 0,
+            "arquivos_duplicados_removidos": 0,
             "shapes_importados": 0,
             "pdfs_importados": 0,
+            "pdfs_renomeados": 0,
             "conflitos": [],
             "erros": [],
         }
+
+    def _flatten_existing_shapes(self, target: Path, summary: Dict[str, Any]) -> None:
+        """Move os arquivos de subpastas de Shapes para a pasta Shapes do CAR."""
+        for shapes_root in self._shape_roots(target):
+            nested_files = [
+                path for path in shapes_root.rglob("*")
+                if path.is_file() and path.parent != shapes_root
+            ]
+            for source in sorted(nested_files):
+                self._flatten_shape_file(source, shapes_root / source.name, summary)
+            self._remove_empty_shape_directories(shapes_root)
+
+    @staticmethod
+    def _shape_roots(target: Path) -> List[Path]:
+        """Localiza somente Shapes dentro da estrutura oficial de CARs."""
+        roots: List[Path] = []
+        for os_folder in sorted(path for path in target.iterdir() if path.is_dir()):
+            cars_folder = os_folder / VeraDataStructureUtil.CARS_FOLDER
+            if not cars_folder.is_dir():
+                continue
+            for car_folder in sorted(path for path in cars_folder.iterdir() if path.is_dir()):
+                shapes_root = car_folder / "Shapes"
+                if shapes_root.is_dir():
+                    roots.append(shapes_root)
+        return roots
+
+    def _flatten_shape_file(
+        self,
+        source: Path,
+        target: Path,
+        summary: Dict[str, Any],
+    ) -> None:
+        """Move um arquivo de shape sem substituir conteúdo diferente."""
+        try:
+            if target.is_file():
+                if self._same_file(source, target):
+                    source.unlink()
+                    summary["arquivos_duplicados_removidos"] += 1
+                    return
+                summary["conflitos"].append({
+                    "tipo": "shape_flatten_collision",
+                    "origem": str(source),
+                    "destino": str(target),
+                })
+                return
+            source.rename(target)
+            summary["arquivos_achatados"] += 1
+        except OSError as e:
+            message = f"Falha ao achatar shape {source} para {target}: {e}"
+            self.logger.error(message, code="CAR_IMPORT_SHAPE_FLATTEN_ERR", error=str(e))
+            summary["erros"].append(message)
+
+    def _remove_empty_shape_directories(self, shapes_root: Path) -> None:
+        """Remove somente subpastas vazias deixadas pelo achatamento."""
+        for directory in sorted(
+            (path for path in shapes_root.rglob("*") if path.is_dir()),
+            key=lambda path: len(path.parts),
+            reverse=True,
+        ):
+            try:
+                if not any(directory.iterdir()):
+                    directory.rmdir()
+            except OSError as e:
+                self.logger.error(
+                    f"Falha ao remover pasta vazia de Shapes {directory}",
+                    code="CAR_IMPORT_SHAPE_DIR_ERR",
+                    error=str(e),
+                )
 
     def _guard_target(self, target: Path, allow_real_root: bool) -> None:
         """Impede escrita acidental na VERRA_DATA configurada."""
@@ -659,9 +786,21 @@ class VerraCarImporter:
                     })
                     continue
                 self._copy_shape(os_key, layer, target_root, summary)
-            for pdf in farm.get("pdfs", []):
+            pdf_ordinals: Dict[Tuple[str, str], int] = {}
+            pdfs = sorted(farm.get("pdfs", []), key=lambda item: str(item.get("arquivo", "")).lower())
+            for pdf in pdfs:
                 target_car = self._pdf_target_car(pdf, shape_cars)
-                self._copy_pdf(os_key, target_car, pdf, target_root, summary)
+                document_type = CarFileNaming.pdf_type(str(pdf.get("arquivo", "")))
+                ordinal_key = (target_car, document_type)
+                pdf_ordinals[ordinal_key] = pdf_ordinals.get(ordinal_key, 0) + 1
+                self._copy_pdf(
+                    os_key,
+                    target_car,
+                    pdf,
+                    pdf_ordinals[ordinal_key],
+                    target_root,
+                    summary,
+                )
 
     @staticmethod
     def _pdf_target_car(pdf: Dict[str, Any], shape_cars: set[str]) -> str:
@@ -687,7 +826,6 @@ class VerraCarImporter:
             VeraDataStructureUtil.cars_folder(target_root, os_key)
             / self._safe_component(car_number)
             / "Shapes"
-            / category
         )
         try:
             with tempfile.TemporaryDirectory(prefix="verra_car_import_") as temp:
@@ -698,7 +836,7 @@ class VerraCarImporter:
                 copied = self._copy_shape_set(
                     shape_path,
                     target_dir,
-                    f"{self._safe_component(car_number)}_{category}",
+                    CarFileNaming.shape_stem(car_number, category),
                     summary,
                 )
                 if copied:
@@ -779,19 +917,75 @@ class VerraCarImporter:
         os_key: str,
         car_number: str,
         pdf: Dict[str, Any],
+        ordinal: int,
         target_root: Path,
         summary: Dict[str, Any],
     ) -> None:
-        """Copia um PDF para a pasta do CAR correspondente."""
+        """Copia ou renomeia um PDF para o nome padrao do CAR."""
         source = Path(str(pdf.get("fonte_primaria", "")))
         target_dir = (
             VeraDataStructureUtil.cars_folder(target_root, os_key)
             / self._safe_component(car_number)
             / "PDF"
         )
-        target = target_dir / self._safe_component(str(pdf.get("arquivo", source.name)))
+        target_name = CarFileNaming.pdf_file_name(
+            car_number,
+            str(pdf.get("arquivo", source.name)),
+            ordinal,
+        )
+        target = target_dir / target_name
+        if target.is_file():
+            if self._same_file(source, target):
+                summary["arquivos_ja_iguais"] += 1
+                return
+            target = self._next_pdf_target(target_dir, car_number, str(pdf.get("arquivo", source.name)), ordinal, source)
+        if self._rename_existing_pdf(source, target, summary):
+            summary["arquivos_renomeados"] += 1
+            summary["pdfs_renomeados"] += 1
+            return
         if self._copy_file(source, target, summary):
             summary["pdfs_importados"] += 1
+
+    def _next_pdf_target(
+        self,
+        target_dir: Path,
+        car_number: str,
+        original_name: str,
+        ordinal: int,
+        source: Path,
+    ) -> Path:
+        """Encontra um nome livre sem substituir outro documento."""
+        current = ordinal
+        while True:
+            candidate = target_dir / CarFileNaming.pdf_file_name(car_number, original_name, current)
+            if not candidate.is_file() or self._same_file(source, candidate):
+                return candidate
+            current += 1
+
+    def _rename_existing_pdf(self, source: Path, target: Path, summary: Dict[str, Any]) -> bool:
+        """Migra um PDF antigo para o nome padrao apenas quando o hash coincide."""
+        if target.exists() or not target.parent.exists():
+            return False
+        source_hash = VerraCarDiscovery._file_fingerprint(source)
+        for existing in sorted(target.parent.glob("*.pdf")):
+            if existing == target:
+                continue
+            try:
+                if VerraCarDiscovery._file_fingerprint(existing) != source_hash:
+                    continue
+                existing.rename(target)
+                return True
+            except OSError as e:
+                message = f"Falha ao padronizar PDF {existing} para {target}: {e}"
+                self.logger.error(message, code="CAR_IMPORT_PDF_RENAME_ERR", error=str(e))
+                summary["erros"].append(message)
+                return False
+        return False
+
+    @staticmethod
+    def _same_file(source: Path, target: Path) -> bool:
+        """Compara arquivos por assinatura binaria."""
+        return VerraCarDiscovery._file_fingerprint(source) == VerraCarDiscovery._file_fingerprint(target)
 
     def _copy_file(self, source: Path, target: Path, summary: Dict[str, Any]) -> bool:
         """Copia um arquivo ou marca conflito sem sobrescrever o destino."""
@@ -819,8 +1013,7 @@ class VerraCarImporter:
     @staticmethod
     def _safe_component(value: str) -> str:
         """Normaliza um componente de caminho para o Windows."""
-        clean = re.sub(r'[<>:"/\\|?*]+', "_", value.strip()).rstrip(" .")
-        return clean or "SEM_CAR_IDENTIFICADO"
+        return CarFileNaming.safe_component(value)
 
     @staticmethod
     def _layer_car_number(layer: Dict[str, Any]) -> str:
@@ -930,8 +1123,13 @@ class CarResumoWorkbook:
 
                 for car_number, car_layers in sorted(grouped.items()):
                     pdf = self._select_pdf(pdfs, car_number, shape_cars, len(grouped))
-                    pdf_name = str(pdf.get("arquivo", "")) if pdf else ""
-                    pdf_data = pdf_index.get(pdf_name.lower(), {}) if pdf_name else {}
+                    original_pdf_name = str(pdf.get("arquivo", "")) if pdf else ""
+                    pdf_name = (
+                        CarFileNaming.pdf_file_name(car_number, original_pdf_name)
+                        if original_pdf_name
+                        else ""
+                    )
+                    pdf_data = pdf_index.get(original_pdf_name.lower(), {}) if original_pdf_name else {}
                     record = {
                         "OS": os_key,
                         "FAZENDA": str(farm.get("pasta_fazenda", "")),

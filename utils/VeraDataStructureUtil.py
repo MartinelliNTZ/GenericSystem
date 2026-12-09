@@ -18,7 +18,9 @@ Raiz: ``<BASE_DADOS>/VERRA_DATA``
     <BASE_DADOS>/VERRA_DATA/<OS>/Areas/<OS>_areas_controle.shp → áreas de controle da OS
     <BASE_DADOS>/VERRA_DATA/<OS>/Centroides/<OS>_centroides.shp → centroides da OS
     <BASE_DADOS>/VERRA_DATA/<OS>/CARs/<CAR>/Shapes/...       → camadas CAR
+      (nomes: ``<CAR>_<CATEGORIA>.<extensão>``)
     <BASE_DADOS>/VERRA_DATA/<OS>/CARs/<CAR>/PDF/...          → documentos CAR
+      (nomes: ``<CAR>_<TIPO_DOCUMENTO>[_NN].pdf``)
 
 A raiz é resolvida por ``root()``, nesta ordem:
     1. variável de ambiente ``AETHERIS_VERRA_DATA``;
