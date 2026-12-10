@@ -406,11 +406,12 @@ de UMA pasta-chave), `KEY_PREFIX` (`OS_` na pública, `""` na privada),
 `RESERVED_FOLDERS` (pastas da raiz que NÃO são pastas-chave) e `BASE_FILES_DIR`.
 O engine deriva `FOLDER_NAMES`, `FOLDER_TEMPLATES`, `SPECIAL_FOLDER`,
 `SPECIAL_ENTRIES` e `SPECIAL_TEMPLATE` (`derive()`) e oferece `discover`,
-`is_reserved`, `extract_key`, `normalize_key`, `keys_match`, `folder`,
+`is_reserved`, `extract_key`, `normalize_key`, `normalize_os_key`, `keys_match`, `folder`,
 `to_relative_path`, `resolve_path`, `collect_created` e `ensure_folder`.
 
-**Casamento de chaves (`keys_match`)** — a chave é TEXTO e os zeros à esquerda são
-PRESERVADOS na pasta (`OS_039_Bunge` → `039`), mas **não diferenciam** duas chaves:
+**Normalização e casamento de chaves (`normalize_os_key`/`keys_match`)** — a chave é
+TEXTO e a saída de OS numérica usa no mínimo três dígitos (`39` → `039`), mas os
+zeros à esquerda continuam não diferenciando duas chaves:
 `"50"` ≡ `"050"` e `"169a"` ≡ `"169A"`; apenas a LETRA diferencia (`169` ≠ `169A`)
 e chaves fora do padrão numérico só casam exatamente. `folder()` procura primeiro o
 par EXATO e, sem ele, o tolerante — por isso `folder(root, "50")` encontra a pasta
@@ -479,7 +480,8 @@ Nomenclatura padronizada dos CARs: cada camada usa o formato
 nome original, com categorias como `DEMONSTRATIVO`, `RECIBO`, `SIMCAR`,
 `CONSULTA_SICAR`, `MAPA`, `CANCELADO`, `DECLARACAO`, `CAR` e `OUTRO`.
 
-As pastas de OS são nomeadas apenas pela CHAVE (`220`) e `Consolidado` é
+As pastas de OS são nomeadas apenas pela CHAVE canônica (`220`; `39` sai como
+`039`) e `Consolidado` é
 **reservada** (não entra na descoberta):
 
 ```python
@@ -758,3 +760,12 @@ if not path:
 content = JsonUtil.read_json(path)
 MessageBox.show_info("Arquivo carregado com sucesso")
 print(FormatUtils.format_size(len(str(content))))
+
+```
+
+### Convenção de chaves de OS
+
+`normalize_os_key` é a fonte compartilhada para nomes de OS. Chaves numéricas
+usam no mínimo três dígitos (`39` → `039`, `50` → `050`, `60` → `060`), letras
+continuam parte da chave (`169A`) e valores acima de 999 não são truncados.
+`keys_match` permanece tolerante aos zeros para localizar dados legados.

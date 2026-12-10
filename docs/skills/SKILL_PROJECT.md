@@ -312,8 +312,8 @@ consulta rápida.
 O nome da pasta segue `OS_<chave>_<resto...>` (ex.: `OS_039_Bunge`,
 `OS_169A_AGUA_VIVA`, `OS_181C_RENNER_Grupo Salazar - Faz Rio Alegre`). A **chave**
 é o primeiro campo após `OS_`, é **TEXTO** e PODE CONTER **LETRA** — a letra é o
-que diferencia as OS de um mesmo projeto. Os **zeros à esquerda são preservados**
-(`OS_039_Bunge` → `039`), assim como a letra (`OS_169B_DARRO` → `169B`).
+que diferencia as OS de um mesmo projeto. A parte numérica usa **no mínimo três
+dígitos** (`OS_39_Bunge` → `039`), assim como a letra (`OS_169B_DARRO` → `169B`).
 
 **Os zeros à esquerda NÃO diferenciam duas chaves**: `50` e `050` são a MESMA OS
 (`ProjectStructureUtil.same_os` / `FolderStructureUtil.keys_match`) — só a LETRA

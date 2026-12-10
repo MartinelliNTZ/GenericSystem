@@ -484,8 +484,8 @@ class LimitesService(BaseUtil):
         """Normaliza a CHAVE da OS em TEXTO (aceita ``039``, ``OS 169A``, ``169.0``).
 
         A OS é **TEXTO** e pode conter **LETRA** (ex.: ``169A``): a letra é o que
-        diferencia as OS de um mesmo projeto. Os zeros à esquerda são PRESERVADOS
-        (``039`` continua ``039``).
+        diferencia as OS de um mesmo projeto. Chaves numéricas saem com no mínimo
+        três dígitos (``39`` vira ``039``).
         """
         text = "" if value is None else str(value).strip().upper()
         if text.lower() in ("", "nan", "none", "<na>"):
@@ -496,7 +496,7 @@ class LimitesService(BaseUtil):
 
         text = re.sub(r"[^0-9A-Z]", "", text)
         text = re.sub(r"^OS(?=\d)", "", text)
-        return text or None
+        return ProjectStructureUtil.normalize_os(text) or None
 
     @staticmethod
     def parse_float(value: Any) -> Optional[float]:
@@ -1018,10 +1018,11 @@ class LimitesService(BaseUtil):
     def _os_file_path(cls, config: LimitesImportConfig, os_key: str) -> str:
         """Caminho do arquivo do modo na subpasta da OS (``Limites``/``ZM``/``Areas``)."""
         settings = cls.settings(config.mode)
+        key = ProjectStructureUtil.normalize_os(os_key)
         folder = VeraDataStructureUtil.mode_folder(
-            Path(config.output_root), os_key, settings["base_folder"]
+            Path(config.output_root), key, settings["base_folder"]
         )
-        return str(folder / f"{os_key}{settings['os_suffix']}.shp")
+        return str(folder / f"{key}{settings['os_suffix']}.shp")
 
     @classmethod
     def _project_copy_path(
@@ -1032,11 +1033,12 @@ class LimitesService(BaseUtil):
     ) -> Path:
         """Caminho da cópia do modo dentro da pasta do projeto da OS."""
         settings = cls.settings(mode)
+        key = ProjectStructureUtil.normalize_os(os_key)
         target_dir = project_folder / settings["project_folder"]
         if settings["project_subfolder"]:
             target_dir = target_dir / settings["project_subfolder"]
 
-        return target_dir / f"{os_key}{settings['os_suffix']}.shp"
+        return target_dir / f"{key}{settings['os_suffix']}.shp"
 
     @staticmethod
     def _project_label(settings: Dict[str, Any]) -> str:
@@ -1055,10 +1057,11 @@ class LimitesService(BaseUtil):
     def _centroides_os_path(cls, config: LimitesImportConfig, os_key: str) -> str:
         """Caminho do arquivo de centroides da OS (pasta ``Centroides`` da base)."""
         settings = cls.settings(config.mode)
+        key = ProjectStructureUtil.normalize_os(os_key)
         folder = VeraDataStructureUtil.mode_folder(
-            Path(config.output_root), os_key, VeraDataStructureUtil.CENTROIDES_FOLDER
+            Path(config.output_root), key, VeraDataStructureUtil.CENTROIDES_FOLDER
         )
-        return str(folder / f"{os_key}{settings['centroides_suffix']}.shp")
+        return str(folder / f"{key}{settings['centroides_suffix']}.shp")
 
     # ── Enriquecimento público (centroides + APIs) ─────────────────────────
 
@@ -1568,7 +1571,24 @@ class LimitesService(BaseUtil):
         if FIELD_KEY not in gdf.columns:
             return set()
 
-        return {str(key).strip() for key in gdf[FIELD_KEY] if str(key).strip()}
+        return {
+            cls._normalize_unique_key(key)
+            for key in gdf[FIELD_KEY]
+            if str(key).strip()
+        }
+
+    @staticmethod
+    def _normalize_unique_key(value: Any) -> str:
+        """Normaliza a OS no primeiro componente da chave de duplicidade."""
+        text = str(value).strip()
+        if not text:
+            return ""
+
+        os_key, separator, suffix = text.partition("-")
+        if not separator:
+            return text
+
+        return f"{ProjectStructureUtil.normalize_os(os_key)}-{suffix}"
 
     # ── Escrita ─────────────────────────────────────────────────────
 
@@ -1645,20 +1665,33 @@ class LimitesService(BaseUtil):
         """
         logger = cls._get_logger(_TOOL_KEY, "LimitesService")
         batch = cls._read_existing(cls._consolidated_path(config), fields)
-        present = {str(value).strip() for value in batch[FIELD_OS]}
+        present = {
+            ProjectStructureUtil.normalize_os(str(value).strip())
+            for value in batch[FIELD_OS]
+            if str(value).strip()
+        }
+        seen = set(present)
+        settings = cls.settings(config.mode)
 
         groups: List[Any] = []
         for folder in VeraDataStructureUtil.discover(Path(config.output_root)):
-            key = str(folder.name).strip()
-            if not key or key in present:
+            raw_key = str(folder.name).strip()
+            key = ProjectStructureUtil.normalize_os(raw_key)
+            if not key or key in seen:
                 continue
 
-            path = cls._os_file_path(config, key)
-            if not os.path.exists(path):
+            candidates = (
+                folder / settings["base_folder"] / f"{raw_key}{settings['os_suffix']}.shp",
+                folder / settings["base_folder"] / f"{key}{settings['os_suffix']}.shp",
+                Path(cls._os_file_path(config, key)),
+            )
+            path = next((str(candidate) for candidate in candidates if candidate.exists()), "")
+            if not path:
                 continue
 
             try:
                 groups.append(cls._read_existing(path, fields))
+                seen.add(key)
             except Exception as e:
                 logger.error(
                     "Falha ao ler o arquivo da OS na base",
@@ -1708,6 +1741,13 @@ class LimitesService(BaseUtil):
         for column in fields:
             if column not in existing.columns:
                 existing[column] = defaults.get(column, "")
+
+        if FIELD_OS in existing.columns:
+            existing[FIELD_OS] = existing[FIELD_OS].map(
+                lambda value: cls.normalize_os(value) or ""
+            )
+        if FIELD_KEY in existing.columns:
+            existing[FIELD_KEY] = existing[FIELD_KEY].map(cls._normalize_unique_key)
 
         return existing[fields + [existing.geometry.name]]
 

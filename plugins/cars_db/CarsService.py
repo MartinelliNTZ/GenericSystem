@@ -204,7 +204,8 @@ class CarsService(BaseUtil):
         if not str(config.os_key).strip():
             raise CarsValidationError(["A OS é obrigatória."])
         mother_root, data_root, project = cls._resolve_destinations(config)
-        data_cars = VeraDataStructureUtil.cars_folder(data_root, config.os_key)
+        os_key = ProjectStructureUtil.normalize_os(config.os_key)
+        data_cars = VeraDataStructureUtil.cars_folder(data_root, os_key)
         if not data_cars.is_dir():
             raise CarsValidationError(
                 [f"A VERRA_DATA não possui a pasta de CARs da OS: {data_cars}"]
@@ -212,7 +213,7 @@ class CarsService(BaseUtil):
 
         source_config = CarsImportConfig(
             input_path=str(data_cars),
-            os_key=config.os_key,
+            os_key=os_key,
             mother_root=mother_root,
             data_root=data_root,
         )
@@ -308,10 +309,12 @@ class CarsService(BaseUtil):
         if not data_root.is_dir():
             return []
         return sorted(
-            ProjectStructureUtil.normalize_os(path.name)
-            for path in data_root.iterdir()
-            if path.is_dir()
-            and (path / VeraDataStructureUtil.CARS_FOLDER).is_dir()
+            {
+                ProjectStructureUtil.normalize_os(path.name)
+                for path in data_root.iterdir()
+                if path.is_dir()
+                and (path / VeraDataStructureUtil.CARS_FOLDER).is_dir()
+            }
         )
 
     @staticmethod
@@ -398,12 +401,13 @@ class CarsService(BaseUtil):
                 ["A pasta-mãe VERRA_Farmer não está configurada ou não existe."]
             )
         data = Path(data or VeraDataStructureUtil.root(tool_key=_TOOL_KEY))
+        os_key = ProjectStructureUtil.normalize_os(config.os_key)
         project = ProjectStructureUtil.project_folder(
-            Path(mother), config.os_key, tool_key=_TOOL_KEY
+            Path(mother), os_key, tool_key=_TOOL_KEY
         )
         if project is None:
             raise CarsValidationError(
-                [f"Nenhuma pasta de projeto encontrada para a OS '{config.os_key}'."]
+                [f"Nenhuma pasta de projeto encontrada para a OS '{os_key}'."]
             )
         return Path(mother), data, project
 
@@ -425,7 +429,8 @@ class CarsService(BaseUtil):
         temp_root: Path,
         progress_cb: Optional[Callable[[int, str, float, int], None]] = None,
     ) -> CarsScan:
-        scan = CarsScan(str(Path(config.input_path).expanduser()), config.os_key)
+        os_key = ProjectStructureUtil.normalize_os(config.os_key)
+        scan = CarsScan(str(Path(config.input_path).expanduser()), os_key)
         roots = cls._materialize_archives(Path(config.input_path), temp_root, scan)
         seen_shapes: set[str] = set()
         seen_pdfs: set[str] = set()

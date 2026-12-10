@@ -207,6 +207,20 @@ class FolderStructureUtil(BaseUtil):
         return str(key).strip().upper()
 
     @staticmethod
+    def normalize_os_key(key: Any) -> str:
+        """Normaliza a chave de OS com, no mínimo, três dígitos numéricos."""
+        if key is None:
+            return ""
+
+        text = str(key).strip().upper()
+        match = re.fullmatch(r"(\d+)([A-Z]*)", text)
+        if match is None:
+            return text
+
+        number, suffix = match.groups()
+        return f"{number.zfill(3)}{suffix}"
+
+    @staticmethod
     def _key_parts(key: str) -> Optional[Tuple[int, str]]:
         """``(número, letra)`` de uma chave numérica — ``None`` fora desse padrão.
 

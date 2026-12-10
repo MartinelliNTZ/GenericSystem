@@ -41,8 +41,9 @@ python add_data/seed_os.py --dry-run
 
 ### Comportamento
 
-- A chave da OS é a **mesma chave do nome da pasta** (`OS_039_Bunge` → `039`,
-  `OS_169B_DARRO` → `169B`): zeros à esquerda e letra são preservados.
+- A chave da OS é a **mesma chave do nome da pasta** (`OS_39_Bunge` → `039`,
+  `OS_169B_DARRO` → `169B`): a parte numérica usa no mínimo três dígitos e a
+  letra é preservada.
 - **Uma pasta = UMA OS**: cada registro é uma OS independente (o sistema de SubOS
   foi eliminado).
 - O `path` é gravado **RELATIVO à pasta-mãe** (ex.: `OS_039_Bunge`).
@@ -109,3 +110,20 @@ python add_data/fix_os_asset_refs.py
 > Os **ARQUIVOS em disco NÃO são renomeados**: o `OsTrackerService.asset_file_path`
 > localiza o vetor pelo **sufixo do modo** na pasta da OS quando o nome registrado
 > não existe em disco (`_find_asset_file`).
+
+## `NormalizeVeraDataOsKeys.py`
+
+Normaliza pastas legadas da `VERRA_DATA` para o padrão de três dígitos
+(`39` → `039`, `50` → `050`, `60` → `060`), mesclando conteúdo, renomeando
+arquivos com o prefixo antigo e preservando conflitos diferentes.
+
+```powershell
+# Simula e mostra o plano
+python add_data/NormalizeVeraDataOsKeys.py --root "C:/caminho/BASE_DADOS/VERRA_DATA"
+
+# Aplica depois de revisar o plano
+python add_data/NormalizeVeraDataOsKeys.py --root "C:/caminho/BASE_DADOS/VERRA_DATA" --apply
+```
+
+O script não regrava atributos dos shapes; depois da migração, use
+`ATUALIZAR BASE` na Base de Limites para reescrever campos `OS` antigos.

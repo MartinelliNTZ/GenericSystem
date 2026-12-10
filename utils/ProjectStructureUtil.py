@@ -157,16 +157,16 @@ class ProjectStructureUtil(FolderStructureUtil):
             "OS_169A_AGUA_VIVA" → "169A"
             "OS_181C_RENNER..." → "181C"
         """
-        return cls.extract_key(name)
+        return cls.normalize_os(cls.extract_key(name))
 
     @staticmethod
     def normalize_os(os_key: str) -> str:
-        """Normaliza a CHAVE da OS (texto em MAIÚSCULAS, zeros preservados).
+        """Normaliza a CHAVE da OS (texto em MAIÚSCULAS, mínimo de 3 dígitos).
 
-        ``"039"`` continua ``"039"`` (a OS é texto — nunca inteiro) e ``"169a"``
-        vira ``"169A"``.
+        ``"39"`` vira ``"039"`` e ``"169a"`` vira ``"169A"``. A OS é texto —
+        nunca inteiro — e letras continuam fazendo parte da chave.
         """
-        return FolderStructureUtil.normalize_key(os_key)
+        return FolderStructureUtil.normalize_os_key(os_key)
 
     @classmethod
     def same_os(cls, first: str, second: str) -> bool:

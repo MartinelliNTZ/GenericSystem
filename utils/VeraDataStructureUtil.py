@@ -84,7 +84,7 @@ class VeraDataStructureUtil(FolderStructureUtil):
     CENTROIDES_FOLDER = "Centroides"
     CARS_FOLDER = "CARs"
 
-    # As pastas de OS são nomeadas apenas pela CHAVE (sem prefixo).
+    # As pastas de OS usam a chave canônica, com no mínimo três dígitos.
     KEY_PREFIX = ""
     RESERVED_FOLDERS = (CONSOLIDATED_FOLDER,)
 
@@ -98,6 +98,11 @@ class VeraDataStructureUtil(FolderStructureUtil):
         CENTROIDES_FOLDER: None,
         CARS_FOLDER: None,
     }
+
+    @staticmethod
+    def normalize_key(key: Any) -> str:
+        """Normaliza pastas de OS da VERRA_DATA para a chave canônica."""
+        return FolderStructureUtil.normalize_os_key(key)
 
     # ── Raiz ────────────────────────────────────────────────────────
 

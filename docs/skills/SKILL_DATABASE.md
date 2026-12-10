@@ -76,14 +76,14 @@ caminho e pastas/anos criados:
 }
 ```
 
-- **`os`** é a chave da OS em TEXTO: os zeros à esquerda são PRESERVADOS
-  (`OS_039_Bunge` → `039`) e a letra faz parte da chave (`OS_169B_DARRO` → `169B`).
+- **`os`** é a chave da OS em TEXTO: a parte numérica usa no mínimo três dígitos
+  (`OS_39_Bunge` → `039`) e a letra faz parte da chave (`OS_169B_DARRO` → `169B`).
   É ela que dá nome ao documento/JSON (`039.json`, `169B.json`).
 - **O campo/list `sub_os` NÃO existe mais** — o sistema de SubOS foi eliminado:
   cada pasta é uma OS independente (uma pasta = uma OS).
 - A chave sai do nome da pasta por `ProjectStructureUtil.extract_os` (primeiro
-  campo após `OS_`) e é normalizada por `normalize_os` (maiúsculas, zeros e letra
-  preservados).
+  campo após `OS_`) e é normalizada por `normalize_os` (maiúsculas, parte numérica
+  com no mínimo três dígitos e letra preservada).
 - O `path` é gravado **RELATIVO à pasta-mãe** (ex.: `OS_039_Bunge`), resolvido em
   runtime por `ProjectStructureUtil.resolve_path` — portável entre computadores.
 - Quando a ferramenta **Base de Limites** importa um vetor, ela grava no registro

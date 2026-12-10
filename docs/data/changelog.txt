@@ -1,3 +1,9 @@
+[1.39.0][2026.12.10][08:16] - Padronizacao das chaves de OS para tres digitos
+  - `ProjectStructureUtil`, `VeraDataStructureUtil` e `LimitesService` passam a normalizar chaves numericas com no minimo tres digitos (`39` -> `039`, `50` -> `050`, `60` -> `060`), mantendo letras como `169A`.
+  - A Base de Limites grava pastas e nomes de arquivos canonicos em `VERRA_DATA`, nas copias dos projetos e nos centroides; a recarga tambem normaliza campos `OS` legados.
+  - O CARs passa a exibir chaves canonicas e evita processar duas vezes pastas legadas e canonicas equivalentes.
+  - Adicionado `add_data/NormalizeVeraDataOsKeys.py` para simular ou mesclar pastas legadas da `VERRA_DATA` com preservacao de conflitos.
+
 [1.38.0][2026.12.09][16:50] - Saida organizada no Console global dos CARs
   - Removido o painel local de resumo/saída da ferramenta `Obter CARs`.
   - Descoberta, ignorados, problemas, importação e atualizações agora são enviados ao Console global em seções organizadas.
